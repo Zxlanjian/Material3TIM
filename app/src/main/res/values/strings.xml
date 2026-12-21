@@ -267,6 +267,10 @@
     <string name="contact_phone">手机号</string>
     <string name="contact_email">邮箱</string>
     <string name="contact_region">地区</string>
+    <string name="contact_gender">性别</string>
+    <string name="contact_age">年龄</string>
+    <string name="contact_age_years">%d岁</string>
+    <string name="contact_qid">QID</string>
     <string name="contact_tags">标签</string>
     <string name="contact_group">分组</string>
     <string name="contact_delete">删除好友</string>

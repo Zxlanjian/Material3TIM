@@ -609,6 +609,17 @@ private fun ContactInfoCardMiuix(
             else -> raw.ifBlank { notSet }
         }
     }
+    // 真实资料字段：性别 1=男 2=女，其他视为未设置；年龄 0 视为未设置。
+    val genderText = when (detail.gender) {
+        1 -> stringResource(R.string.gender_male)
+        2 -> stringResource(R.string.gender_female)
+        else -> ""
+    }
+    val ageText = if (detail.age > 0) {
+        stringResource(R.string.contact_age_years, detail.age)
+    } else {
+        ""
+    }
     Card(modifier = Modifier.fillMaxWidth()) {
         BasicComponent(
             title = stringResource(R.string.contact_remark),
@@ -625,6 +636,18 @@ private fun ContactInfoCardMiuix(
         BasicComponent(
             title = stringResource(R.string.contact_region),
             summary = infoValue(detail.region),
+        )
+        BasicComponent(
+            title = stringResource(R.string.contact_gender),
+            summary = infoValue(genderText),
+        )
+        BasicComponent(
+            title = stringResource(R.string.contact_age),
+            summary = infoValue(ageText),
+        )
+        BasicComponent(
+            title = stringResource(R.string.contact_qid),
+            summary = infoValue(detail.qid),
         )
         BasicComponent(
             title = stringResource(R.string.contact_group),

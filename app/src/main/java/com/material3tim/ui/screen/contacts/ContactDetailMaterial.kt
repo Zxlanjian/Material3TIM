@@ -25,6 +25,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Label
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreHoriz
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Wc
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -136,6 +139,17 @@ internal fun ContactDetailMaterial(
         canOperateMember(manageRole, manageTarget)
     val comingSoon = stringResource(R.string.feature_coming_soon)
     val notSet = stringResource(R.string.contact_not_set)
+    // 真实资料字段：性别 1=男 2=女，其他视为未设置；年龄 0 视为未设置。
+    val genderText = when (detail.gender) {
+        1 -> stringResource(R.string.gender_male)
+        2 -> stringResource(R.string.gender_female)
+        else -> ""
+    }
+    val ageText = if (detail.age > 0) {
+        stringResource(R.string.contact_age_years, detail.age)
+    } else {
+        ""
+    }
     val loadingText = stringResource(R.string.user_profile_loading)
     val profileFailedText = stringResource(R.string.user_profile_load_failed)
     // 资料行内容：未加载 → 加载中…；失败 → 加载失败；否则真实值/未设置。
@@ -289,6 +303,27 @@ internal fun ContactDetailMaterial(
                                 icon = Icons.Filled.Place,
                                 label = stringResource(R.string.contact_region),
                                 value = infoValue(detail.region),
+                            )
+                        },
+                        {
+                            ContactInfoRowMaterial(
+                                icon = Icons.Filled.Wc,
+                                label = stringResource(R.string.contact_gender),
+                                value = infoValue(genderText),
+                            )
+                        },
+                        {
+                            ContactInfoRowMaterial(
+                                icon = Icons.Filled.Cake,
+                                label = stringResource(R.string.contact_age),
+                                value = infoValue(ageText),
+                            )
+                        },
+                        {
+                            ContactInfoRowMaterial(
+                                icon = Icons.Filled.Badge,
+                                label = stringResource(R.string.contact_qid),
+                                value = infoValue(detail.qid),
                             )
                         },
                         {
