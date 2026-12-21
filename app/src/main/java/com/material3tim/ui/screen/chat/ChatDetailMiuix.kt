@@ -190,6 +190,7 @@ import com.material3tim.data.source.AtTarget
 import com.material3tim.data.model.ChatMessageType
 import com.material3tim.data.model.RobotButtonItem
 import com.material3tim.data.model.ChatPartKind
+import com.material3tim.data.model.isPlaceholderDisplayName
 import com.material3tim.ui.component.ChatAvatar
 import com.material3tim.ui.component.SuperEmojiAnimation
 import com.material3tim.ui.component.SystemFaceAnimation
@@ -363,7 +364,8 @@ internal fun ChatDetailMiuix(
     )
     // 群聊里自己消息上方也要显示昵称：优先群成员列表里的「我」的群名片。
     val selfGroupName = remember(atMembers) {
-        atMembers.firstOrNull { it.isMe }?.name?.takeIf { it.isNotBlank() }
+        val name = atMembers.firstOrNull { it.isMe }?.name
+        name?.takeIf { !isPlaceholderDisplayName(it) }
     }
     val hasEmojiSource = remember { AppDataSources.emojiSource != null }
     // 右下角浮动按钮（@我 / 回到最底部）：输入栏 + 面板整体高度（用于让按钮贴输入栏上方）。
@@ -855,7 +857,7 @@ internal fun ChatDetailMiuix(
                         // 头像开启时标题由下方 overlay 绘制（标题仍居中、头像贴在标题左侧）；
                         // 关闭时保持 Miuix 原生标题渲染。
                         title = if (showTopBarAvatar) "" else chat.name,
-                        subtitle = if (showTopBarAvatar) "" else chatSubtitle(chat).orEmpty(),
+                        subtitle = if (showTopBarAvatar) "" else chatSubtitle(chat, chatCustom.showOnlineInGroup).orEmpty(),
                         scrollBehavior = scrollBehavior,
                         backdrop = backdrop,
                         expandable = false,
@@ -901,7 +903,8 @@ internal fun ChatDetailMiuix(
                     if (showTopBarAvatar && LocalShowTopAppBar.current) {
                         ChatTopBarTitleWithAvatarMiuix(
                             chat = chat,
-                            subtitle = chatSubtitle(chat).orEmpty(),
+                            subtitle = chatSubtitle(chat, chatCustom.showOnlineInGroup).orEmpty(),
+                            showOnlineInGroup = chatCustom.showOnlineInGroup,
                             topBarTopRoot = topBarTopRoot,
                             topBarLeftRoot = topBarLeftRoot,
                             backButtonLeftRoot = backButtonLeftRoot,
@@ -1031,7 +1034,10 @@ internal fun ChatDetailMiuix(
                                     imeDragController,
                                     imeVisible = { imeController.isImeVisibleNow() },
                                     canScrollForward = { canScrollForward },
-                                    enabled = { composer.panel == ChatPanel.None },
+                                    enabled = {
+                                        allowImeDrag && chatCustom.messageListPullIme &&
+                                            composer.panel == ChatPanel.None
+                                    },
                                 )
                                         .scrollEndHaptic()
                                 .overScrollVertical(),
@@ -1135,6 +1141,7 @@ internal fun ChatDetailMiuix(
                         inputBar = {
                             ChatInputBarMiuix(
                                 imeDrag = imeDragController,
+                                allowImeDrag = allowImeDrag && chatCustom.messageListPullIme,
                                 composer = composer,
                                 onSend = onSend,
                                 onEmojiClick = { onTogglePanel(ChatPanel.Emoji) },
@@ -1400,11 +1407,14 @@ private fun MessageRowMiuix(
             if (showSenderLabel) {
                 val senderText = if (isMe) {
                     // bridge 对自己消息的 senderName 通常是「我」：优先真实群名片，其次 LiveProfile 昵称，最后「我」。
-                    message.senderName
-                        .takeIf { it.isNotBlank() && it != stringResource(R.string.chat_sender_me) }
-                        ?: selfGroupName
-                        ?: LiveProfile.peek()?.name?.takeIf { it.isNotBlank() }
-                        ?: stringResource(R.string.chat_sender_me)
+                    // 每级过滤占位名（纯数字 \/ uin \/ uid \/ 「我」），避免显示成 QQ 号。
+                    sequenceOf(
+                        message.senderName,
+                        selfGroupName,
+                        LiveProfile.peek()?.name,
+                    ).mapNotNull { raw ->
+                        raw?.trim()?.takeIf { it.isNotEmpty() && !isPlaceholderDisplayName(it) }
+                    }.firstOrNull() ?: stringResource(R.string.chat_sender_me)
                 } else {
                     message.senderName
                 }
@@ -3689,6 +3699,7 @@ private fun ChatFabMiuix(onClick: () -> Unit, content: @Composable () -> Unit) {
 private fun ChatTopBarTitleWithAvatarMiuix(
     chat: ChatItem,
     subtitle: String,
+    showOnlineInGroup: Boolean = false,
     topBarTopRoot: Float,
     topBarLeftRoot: Float,
     backButtonLeftRoot: Float,
@@ -3712,7 +3723,7 @@ private fun ChatTopBarTitleWithAvatarMiuix(
                         name = chat.name,
                         seed = chat.avatarSeed,
                         size = 44.dp,
-                        isOnline = chat.isOnline,
+                        isOnline = chat.isOnline && (!chat.isGroup || showOnlineInGroup),
                         isGroup = chat.isGroup,
                         avatarPath = chat.avatarPath,
                     )

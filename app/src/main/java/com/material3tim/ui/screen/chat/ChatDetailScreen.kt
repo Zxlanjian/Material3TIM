@@ -71,6 +71,7 @@ import com.material3tim.data.model.SuperEmojiItem
 import com.material3tim.data.model.SystemFaceItem
 import com.material3tim.data.model.ChatMessageType
 import com.material3tim.data.model.ChatPartKind
+import com.material3tim.data.model.cleanDisplayName
 import com.material3tim.data.repository.ChatRepository
 import com.material3tim.data.repository.ChatCustomizationStore
 import com.material3tim.data.repository.LiveChats
@@ -1679,12 +1680,16 @@ private fun ChatDetailContent(
     }
     // 长按「at对方」：插入 @群名片（与输入框 @ 面板同源）；按光标位置插入，不清空草稿。
     val onAtSender: (ChatMessage) -> Unit = { message ->
-        val fallbackName = message.senderName.ifBlank {
-            message.senderUin.ifBlank { "对方" }
-        }
+        // 名称过滤：昵称/群名片为纯数字或 uin/uid 时不能当显示名，回退到「对方」。
+        val fallbackName = cleanDisplayName(
+            message.senderName,
+            "对方",
+            message.senderUin,
+            message.senderUid,
+        )
         val atTargetOf: (ChatMember?) -> AtTarget = { member ->
             AtTarget(
-                display = "@${member?.name?.takeIf { it.isNotBlank() } ?: fallbackName}",
+                display = "@" + cleanDisplayName(member?.name, fallbackName, member?.uin, member?.uid),
                 uid = member?.uid?.ifBlank { member.uin } ?: message.senderUid,
             )
         }
@@ -2190,7 +2195,7 @@ private fun ChatDetailContent(
         val onInlineCmd: (String, Boolean, ChatMessage) -> Unit = { command, autoSend, msg ->
             val botAt = if (chat.isGroup && msg.senderUid.isNotBlank()) {
                 AtTarget(
-                    display = "@" + msg.senderName.ifBlank { msg.senderUin.ifBlank { "机器人" } },
+                    display = "@" + cleanDisplayName(msg.senderName, "机器人", msg.senderUin, msg.senderUid),
                     uid = msg.senderUid,
                 )
             } else {
@@ -2594,10 +2599,10 @@ internal fun sampleTimId(avatarSeed: Int): String =
 
 /** 群聊/单聊顶栏副标题。 */
 @Composable
-internal fun chatSubtitle(chat: ChatItem): String? = when {
+internal fun chatSubtitle(chat: ChatItem, showOnlineInGroup: Boolean = false): String? = when {
     chat.dataLineKind != 0 -> stringResource(R.string.chat_dataline_subtitle)
     chat.isGroup && chat.memberCount > 0 -> stringResource(R.string.chat_member_count, chat.memberCount)
-    chat.isOnline -> stringResource(R.string.chat_online)
+    chat.isOnline && (!chat.isGroup || showOnlineInGroup) -> stringResource(R.string.chat_online)
     else -> null
 }
 

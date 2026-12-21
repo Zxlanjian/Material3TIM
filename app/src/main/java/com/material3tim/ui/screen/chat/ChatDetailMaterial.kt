@@ -236,6 +236,7 @@ import com.material3tim.data.source.AtTarget
 import com.material3tim.data.model.ChatMessageType
 import com.material3tim.data.model.RobotButtonItem
 import com.material3tim.data.model.ChatPartKind
+import com.material3tim.data.model.isPlaceholderDisplayName
 import com.material3tim.ui.component.ChatAvatar
 import com.material3tim.ui.component.material.trackPressPosition
 import com.material3tim.ui.component.material.ExpressiveToggleButton
@@ -367,7 +368,8 @@ internal fun ChatDetailMaterial(
     )
     // 群聊里自己消息上方也要显示昵称：优先群成员列表里的「我」的群名片。
     val selfGroupName = remember(atMembers) {
-        atMembers.firstOrNull { it.isMe }?.name?.takeIf { it.isNotBlank() }
+        val name = atMembers.firstOrNull { it.isMe }?.name
+        name?.takeIf { !isPlaceholderDisplayName(it) }
     }
     val hasEmojiSource = remember { AppDataSources.emojiSource != null }
     // 右下角浮动按钮（@我 / 回到最底部）：输入栏 + 面板整体高度（用于让按钮贴输入栏上方）。
@@ -911,7 +913,10 @@ internal fun ChatDetailMaterial(
                                     imeDragController,
                                     imeVisible = { imeController.isImeVisibleNow() },
                                     canScrollForward = { canScrollForward },
-                                    enabled = { allowImeDrag && composer.panel == ChatPanel.None },
+                                    enabled = {
+                                        allowImeDrag && chatCustom.messageListPullIme &&
+                                            composer.panel == ChatPanel.None
+                                    },
                                 ),
                             // 底部留白 = 输入栏 + 导航栏（ChatComposerPanel 上报的就是这个量）：
                             // 消息能滚到输入栏下沿，再往下被压暗带渐隐遮掉。
@@ -1009,7 +1014,7 @@ internal fun ChatDetailMaterial(
                                     onAttachClick = { onTogglePanel(ChatPanel.Attach) },
                                     onInputFocused = onInputFocused,
                                     isGroup = chat.isGroup,
-                                    allowImeDrag = allowImeDrag,
+                                    allowImeDrag = allowImeDrag && chatCustom.messageListPullIme,
                                     imeController = imeController,
                                     keyboardHeight = keyboardHeightState,
                                     inputFocusRequester = chatInputFocusRequester,
@@ -1193,14 +1198,14 @@ private fun ChatTopBarMaterial(
                                 name = chat.name,
                                 seed = chat.avatarSeed,
                                 size = 40.dp,
-                                isOnline = chat.isOnline,
+                                isOnline = chat.isOnline && (!chat.isGroup || chatCustom.showOnlineInGroup),
                                 isGroup = chat.isGroup,
                                 avatarPath = chat.avatarPath,
                             )
                         }
                         Spacer(Modifier.width(8.dp))
                     }
-                    ChatTopBarTitleMaterial(chat)
+                    ChatTopBarTitleMaterial(chat, showOnlineInGroup = chatCustom.showOnlineInGroup)
                 }
             },
             navigationIcon = {
@@ -1235,8 +1240,8 @@ private fun ChatTopBarMaterial(
 }
 
 @Composable
-private fun ChatTopBarTitleMaterial(chat: ChatItem) {
-    val subtitle = chatSubtitle(chat)
+private fun ChatTopBarTitleMaterial(chat: ChatItem, showOnlineInGroup: Boolean = false) {
+    val subtitle = chatSubtitle(chat, showOnlineInGroup)
     Column {
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Text(
@@ -1420,11 +1425,14 @@ private fun MessageRowMaterial(
             if (showSenderLabel) {
                 val senderText = if (isMe) {
                     // bridge 对自己消息的 senderName 通常是「我」：优先真实群名片，其次 LiveProfile 昵称，最后「我」。
-                    message.senderName
-                        .takeIf { it.isNotBlank() && it != stringResource(R.string.chat_sender_me) }
-                        ?: selfGroupName
-                        ?: LiveProfile.peek()?.name?.takeIf { it.isNotBlank() }
-                        ?: stringResource(R.string.chat_sender_me)
+                    // 每级过滤占位名（纯数字 \/ uin \/ uid \/ 「我」），避免显示成 QQ 号。
+                    sequenceOf(
+                        message.senderName,
+                        selfGroupName,
+                        LiveProfile.peek()?.name,
+                    ).mapNotNull { raw ->
+                        raw?.trim()?.takeIf { it.isNotEmpty() && !isPlaceholderDisplayName(it) }
+                    }.firstOrNull() ?: stringResource(R.string.chat_sender_me)
                 } else {
                     message.senderName
                 }
