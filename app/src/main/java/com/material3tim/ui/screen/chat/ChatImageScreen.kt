@@ -442,32 +442,32 @@ fun ChatImageScreen(
                     .clipToBounds()
                     .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
             ) {
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize(),
-                userScrollEnabled = !zoomed,
-                // 放大时禁止预取相邻页，避免缩放页面绘制到相邻页槽位形成「左右两列」。
-                beyondViewportPageCount = if (zoomed) 0 else 1,
-            ) { pageIndex ->
-                val entry = pages[pageIndex]
-                key(entry.messageId, entry.partIndex, entry.elementId, entry.imagePath) {
-                    ChatImagePage(
-                        entry = entry,
-                        screenWidthPx = screenWidthPx,
-                        resetToken = resetToken,
-                        onOriginalPathLoaded = { path -> originalPaths[pageIndex] = path },
-                        onZoomChange = { isZoomed -> if (pages.getOrNull(pagerState.currentPage) === entry) zoomed = isZoomed },
-                        onToggleChrome = { chromeVisible = !chromeVisible },
-                        onShowChrome = { chromeVisible = true },
-                        onLongPress = { position, currentSavePath ->
-                            pressOffset = IntOffset(position.x.roundToInt(), position.y.roundToInt())
-                            menuEntry = entry
-                            menuSavePath = currentSavePath
-                            menuVisible = true
-                        },
-                    )
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                    userScrollEnabled = !zoomed,
+                    // 放大时禁止预取相邻页，避免缩放页面绘制到相邻页槽位形成「左右两列」。
+                    beyondViewportPageCount = if (zoomed) 0 else 1,
+                ) { pageIndex ->
+                    val entry = pages[pageIndex]
+                    key(entry.messageId, entry.partIndex, entry.elementId, entry.imagePath) {
+                        ChatImagePage(
+                            entry = entry,
+                            screenWidthPx = screenWidthPx,
+                            resetToken = resetToken,
+                            onOriginalPathLoaded = { path -> originalPaths[pageIndex] = path },
+                            onZoomChange = { isZoomed -> if (pages.getOrNull(pagerState.currentPage) === entry) zoomed = isZoomed },
+                            onToggleChrome = { chromeVisible = !chromeVisible },
+                            onShowChrome = { chromeVisible = true },
+                            onLongPress = { position, currentSavePath ->
+                                pressOffset = IntOffset(position.x.roundToInt(), position.y.roundToInt())
+                                menuEntry = entry
+                                menuSavePath = currentSavePath
+                                menuVisible = true
+                            },
+                        )
+                    }
                 }
-            }
             }
 
             // 悬浮顶栏：不参与布局，显隐时图片不移动
@@ -883,7 +883,7 @@ private fun ChatImagePage(
                                 }
                             } else {
                                 // 以双指中心（上一帧 centroid）为锚点缩放：手指下的内容保持不动。
-                                val centroid = if (maxPointerCount > 1) {
+                                val centroid = if (pressed.size > 1) {
                                     event.calculateCentroid(useCurrent = false)
                                 } else {
                                     // 单指拖动时把锚点放在屏幕中心，等价于纯平移。
