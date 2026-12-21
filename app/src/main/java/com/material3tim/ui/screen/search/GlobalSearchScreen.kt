@@ -1,5 +1,6 @@
 package com.material3tim.ui.screen.search
 
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,6 +49,24 @@ internal sealed interface GlobalSearchUiState {
     data class Results(val result: GlobalSearchResult) : GlobalSearchUiState
 }
 
+/**
+ * 尝试拉起 TIM 原生搜索页（UniteSearchActivity）：宿主可用返回 true；
+ * 独立 App \/ 反射失败返回 false，由调用方回退自建搜索页。阻塞调用放 IO 线程，不抛异常。
+ */
+internal suspend fun openTimNativeSearch(keyword: String): Boolean {
+    val source = AppDataSources.searchSource ?: return false
+    return try {
+        val ok = withContext(Dispatchers.IO) {
+            runCatching { source.openNativeSearch(keyword) }.getOrDefault(false)
+        }
+        Log.i("Material3Tim", "search: openTimNativeSearch ok=$ok keyword=${keyword.take(30)}")
+        ok
+    } catch (t: Throwable) {
+        Log.w("Material3Tim", "search: openTimNativeSearch failed: ${t.javaClass.simpleName} ${t.message}")
+        false
+    }
+}
+
 /** 输入防抖时长：连续输入时只搜索最后一次关键词。 */
 private const val GlobalSearchDebounceMillis = 300L
 
@@ -67,6 +86,13 @@ fun GlobalSearchScreen() {
     var keyword by rememberSaveable { mutableStateOf("") }
     var retryTick by remember { mutableIntStateOf(0) }
     var state by remember { mutableStateOf<GlobalSearchUiState>(GlobalSearchUiState.Idle) }
+
+    // 进入自建全局搜索页时先尝试原生搜索入口：成功则直接退出本页交给 TIM 原生页，失败留在本页走 searchAll 回退。
+    LaunchedEffect(Unit) {
+        if (openTimNativeSearch("")) {
+            navigator.pop()
+        }
+    }
 
     LaunchedEffect(keyword, retryTick) {
         val query = keyword.trim()

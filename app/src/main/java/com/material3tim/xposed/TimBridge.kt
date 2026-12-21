@@ -16184,6 +16184,68 @@ internal object TimBridge {
         }
     }
 
+    /** 类型筛选分类 key → 判定（与 UI ChatSearchCategory.key 对齐）。 */
+    private fun chatSearchMatchesCategory(message: ChatMessage, category: String): Boolean {
+        val t = message.type
+        return when (category) {
+            "all" -> true
+            "image" -> t == com.material3tim.data.model.ChatMessageType.IMAGE
+            "video" -> t == com.material3tim.data.model.ChatMessageType.VIDEO
+            "file" -> t == com.material3tim.data.model.ChatMessageType.FILE
+            "link" -> t == com.material3tim.data.model.ChatMessageType.LINK
+            "voice" -> t == com.material3tim.data.model.ChatMessageType.VOICE
+            "emoji" -> t == com.material3tim.data.model.ChatMessageType.SUPER_EMOJI ||
+                t == com.material3tim.data.model.ChatMessageType.SYS_FACE
+            "other" -> t != com.material3tim.data.model.ChatMessageType.TEXT &&
+                t != com.material3tim.data.model.ChatMessageType.SYSTEM &&
+                t != com.material3tim.data.model.ChatMessageType.IMAGE &&
+                t != com.material3tim.data.model.ChatMessageType.VIDEO &&
+                t != com.material3tim.data.model.ChatMessageType.FILE &&
+                t != com.material3tim.data.model.ChatMessageType.LINK &&
+                t != com.material3tim.data.model.ChatMessageType.VOICE &&
+                t != com.material3tim.data.model.ChatMessageType.SUPER_EMOJI &&
+                t != com.material3tim.data.model.ChatMessageType.SYS_FACE
+            else -> true
+        }
+    }
+
+    /**
+     * 按类型筛选会话聊天记录：内核 searchChatMsgs 的 filterMsgType 类型枚举未公开（不猜测），
+     * 这里用已有内核搜索（关键词非空）或最近消息（关键词为空）取回后按 ChatMessage.type 本地过滤。
+     * 阻塞，IO 线程；失败返回 null。
+     */
+    fun searchChatMessagesByType(
+        chatId: String,
+        keyword: String,
+        category: String,
+        limit: Int,
+    ): List<ChatMessage>? {
+        if (!isHost) return null
+        val query = keyword.trim()
+        val max = limit.coerceIn(1, 200)
+        val cat = category.ifBlank { "all" }
+        return try {
+            val base = if (query.isNotEmpty()) {
+                searchChatMessages(chatId, query, max)
+            } else {
+                loadMessages(chatId, max)
+            } ?: return null
+            val filtered = base.filter { chatSearchMatchesCategory(it, cat) }.take(max)
+            Log.i(
+                TAG,
+                "chatSetting: searchChatMessagesByType($chatId, \"$query\", cat=$cat) " +
+                    "${filtered.size}/${base.size}",
+            )
+            filtered
+        } catch (t: Throwable) {
+            Log.w(
+                TAG,
+                "chatSetting: searchChatMessagesByType failed: ${t.javaClass.simpleName} ${t.message}",
+            )
+            null
+        }
+    }
+
     // ---------------------------------------------------------------------
     // 好友/会话管理 + 群资料编辑（失败 false/null，日志前缀 manage:）
     // ---------------------------------------------------------------------
@@ -18267,6 +18329,78 @@ internal object TimBridge {
             Log.w(TAG, "search: failed keyword=${query.take(40)}: ${t.javaClass.simpleName} ${t.message}")
             null
         }
+    }
+
+    /**
+     * 打开 TIM 原生全局搜索页（UniteSearchActivity）：
+     * 证据：classes12 反编译 UniteSearchActivity.p3(Context, keyword, fromType) / u3(...)，
+     * 内部 new Intent(ctx, UniteSearchActivity) + putExtra("keyword"/"fromType"/"source")。
+     * 优先反射调 p3，失败回退显式 Intent。主线程执行；失败返回 false 由 UI 回退内核搜索。
+     */
+    fun openNativeSearch(keyword: String): Boolean {
+        if (!isHost) return false
+        return try {
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                openNativeSearchOnMain(keyword)
+            } else {
+                val latch = CountDownLatch(1)
+                var result = false
+                mainHandler.post {
+                    result = runCatching { openNativeSearchOnMain(keyword) }.getOrDefault(false)
+                    latch.countDown()
+                }
+                latch.await(800L, TimeUnit.MILLISECONDS)
+                result
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "search: openNativeSearch failed: ${t.javaClass.simpleName} ${t.message}")
+            false
+        }
+    }
+
+    private fun openNativeSearchOnMain(keyword: String): Boolean {
+        val cl = hostClassLoader() ?: return false
+        val context: Context = hostActivity() ?: appContext() ?: hostContext() ?: return false
+        var ok = false
+        var impl = ""
+        runCatching {
+            val clazz = Class.forName(
+                "com.tencent.mobileqq.search.activity.UniteSearchActivity", false, cl,
+            )
+            val p3 = clazz.methods.firstOrNull {
+                it.name == "p3" && it.parameterCount == 3 &&
+                    Context::class.java.isAssignableFrom(it.parameterTypes[0]) &&
+                    it.parameterTypes[1] == String::class.java &&
+                    it.parameterTypes[2] == Int::class.javaPrimitiveType
+            }
+            if (p3 != null) {
+                p3.invoke(null, context, keyword, 0)
+                ok = true
+                impl = "UniteSearchActivity.p3"
+            }
+        }.onFailure {
+            Log.w(TAG, "search: p3 failed: ${it.javaClass.simpleName} ${it.message}")
+        }
+        if (!ok) {
+            runCatching {
+                val clazz = Class.forName(
+                    "com.tencent.mobileqq.search.activity.UniteSearchActivity", false, cl,
+                )
+                val intent = Intent(context, clazz).apply {
+                    putExtra("keyword", keyword)
+                    putExtra("fromType", 0)
+                    putExtra("source", 0)
+                    if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+                ok = true
+                impl = "UniteSearchActivity intent"
+            }.onFailure {
+                Log.w(TAG, "search: intent failed: ${it.javaClass.simpleName} ${it.message}")
+            }
+        }
+        Log.i(TAG, "search: open native search ok=$ok impl=$impl keyword=${keyword.take(30)}")
+        return ok
     }
 
     /** 跨会话消息搜索：复用单会话内核搜索（searchChatMessages），合并去重后按时间倒序取前 N。 */
@@ -25743,12 +25877,21 @@ internal class TimChatSettingSource : ChatSettingSource {
 
     override fun searchChatMessages(chatId: String, keyword: String, limit: Int): List<ChatMessage>? =
         TimBridge.searchChatMessages(chatId, keyword, limit)
+
+    override fun searchChatMessagesByType(
+        chatId: String,
+        keyword: String,
+        category: String,
+        limit: Int,
+    ): List<ChatMessage>? = TimBridge.searchChatMessagesByType(chatId, keyword, category, limit)
 }
 
 /** 宿主里的加好友/群搜索 + 扫一扫数据源。 */
 internal class TimSearchSource : SearchSource {
     override fun searchAll(keyword: String, messageLimit: Int): GlobalSearchResult? =
         TimBridge.searchAll(keyword, messageLimit)
+
+    override fun openNativeSearch(keyword: String): Boolean = TimBridge.openNativeSearch(keyword)
 }
 
 internal class TimAccountSource : AccountSource {

@@ -412,6 +412,9 @@ interface CallSource {
 interface SearchSource {
     /** 阻塞搜索；失败返回 null。必须在 IO 线程调用。 */
     fun searchAll(keyword: String, messageLimit: Int = 50): GlobalSearchResult? = null
+
+    /** 拉起 TIM 原生搜索页（UniteSearchActivity）；宿主可用返回 true，否则 false 由 UI 回退。 */
+    fun openNativeSearch(keyword: String): Boolean = false
 }
 
 /** 收藏表情数据源：用户「添加到表情」收集的单张表情图片。 */
@@ -481,6 +484,17 @@ interface ChatSettingSource {
 
     /** 在指定会话里搜索聊天记录（关键字）；失败返回 null。阻塞，需在 IO 线程调用。 */
     fun searchChatMessages(chatId: String, keyword: String, limit: Int = 50): List<ChatMessage>? = null
+
+    /**
+     * 按消息类型筛选会话聊天记录（[category] 见 UI 侧 ChatSearchCategory.key）；
+     * [keyword] 为空时表示按类型列出最近记录。失败返回 null。阻塞，需在 IO 线程调用。
+     */
+    fun searchChatMessagesByType(
+        chatId: String,
+        keyword: String,
+        category: String,
+        limit: Int = 50,
+    ): List<ChatMessage>? = null
 }
 
 /** 加好友/群：按 QQ 号 / 手机号 / 群号搜索，及加好友/加群/扫一扫入口。 */

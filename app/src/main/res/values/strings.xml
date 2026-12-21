@@ -242,6 +242,16 @@
     <string name="chat_search_voice_message">[语音]</string>
     <string name="chat_search_no_content">[暂不支持预览的消息]</string>
     <string name="chat_search_unknown_sender">未知发送者</string>
+    <string name="chat_search_category_all">全部</string>
+    <string name="chat_search_category_image">图片</string>
+    <string name="chat_search_category_file">文件</string>
+    <string name="chat_search_category_video">视频</string>
+    <string name="chat_search_category_link">链接</string>
+    <string name="chat_search_category_voice">语音</string>
+    <string name="chat_search_category_emoji">表情</string>
+    <string name="chat_search_category_other">其他</string>
+    <string name="chat_search_retry">重试</string>
+    <string name="chat_search_category_empty">该类型下没有聊天记录</string>
 
     <!-- ========== 全局搜索 ========== -->
     <string name="global_search_title">搜索</string>

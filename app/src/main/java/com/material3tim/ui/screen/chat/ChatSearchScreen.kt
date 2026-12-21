@@ -3,6 +3,7 @@ package com.material3tim.ui.screen.chat
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -42,6 +43,18 @@ internal sealed interface ChatSearchUiState {
     data class Results(val messages: List<ChatMessage>) : ChatSearchUiState
 }
 
+/** 按类型筛选聊天记录的分类（key 与宿主 searchChatMessagesByType 对齐）。 */
+internal enum class ChatSearchCategory(val key: String, val labelRes: Int) {
+    ALL("all", R.string.chat_search_category_all),
+    IMAGE("image", R.string.chat_search_category_image),
+    FILE("file", R.string.chat_search_category_file),
+    VIDEO("video", R.string.chat_search_category_video),
+    LINK("link", R.string.chat_search_category_link),
+    VOICE("voice", R.string.chat_search_category_voice),
+    EMOJI("emoji", R.string.chat_search_category_emoji),
+    OTHER("other", R.string.chat_search_category_other),
+}
+
 /** 输入防抖时长：连续输入时只搜索最后一次关键词。 */
 private const val SearchDebounceMillis = 300L
 
@@ -58,16 +71,19 @@ private const val SearchResultLimit = 50
 fun ChatSearchScreen(chatId: String) {
     val navigator = LocalNavigator.current
     var keyword by rememberSaveable(chatId) { mutableStateOf("") }
+    var category by rememberSaveable(chatId) { mutableStateOf(ChatSearchCategory.ALL) }
+    var retryTick by remember(chatId) { mutableIntStateOf(0) }
     var state by remember(chatId) { mutableStateOf<ChatSearchUiState>(ChatSearchUiState.Idle) }
 
-    LaunchedEffect(chatId, keyword) {
+    LaunchedEffect(chatId, keyword, category, retryTick) {
         val query = keyword.trim()
-        if (query.isEmpty()) {
+        // 关键词为空且是「全部」：不触发搜索；选了具体类型则直接列出该类型记录。
+        if (query.isEmpty() && category == ChatSearchCategory.ALL) {
             state = ChatSearchUiState.Idle
             return@LaunchedEffect
         }
         // 防抖：关键词继续变化时本协程被取消，只有停手 300ms 后才真正搜索。
-        delay(SearchDebounceMillis)
+        if (query.isNotEmpty()) delay(SearchDebounceMillis)
         state = ChatSearchUiState.Loading
         val source = AppDataSources.chatSettingSource
         if (source == null) {
@@ -76,7 +92,13 @@ fun ChatSearchScreen(chatId: String) {
         }
         // 数据源是阻塞调用，必须放 IO 线程；异常/失败都归到 Failed 状态。
         val raw = withContext(Dispatchers.IO) {
-            runCatching { source.searchChatMessages(chatId, query, SearchResultLimit) }.getOrNull()
+            runCatching {
+                if (category == ChatSearchCategory.ALL && query.isNotEmpty()) {
+                    source.searchChatMessages(chatId, query, SearchResultLimit)
+                } else {
+                    source.searchChatMessagesByType(chatId, query, category.key, SearchResultLimit)
+                }
+            }.getOrNull()
         }
         // 结果行以 message.id 作为列表 key，宿主返回里若有重复 id 先去重，避免 LazyColumn 崩溃。
         val result = raw?.distinctBy { it.id }
@@ -89,6 +111,8 @@ fun ChatSearchScreen(chatId: String) {
 
     val onBack: () -> Unit = { navigator.pop() }
     val onKeywordChange: (String) -> Unit = { keyword = it }
+    val onCategoryChange: (ChatSearchCategory) -> Unit = { category = it }
+    val onRetry: () -> Unit = { retryTick += 1 }
     // 点击结果：进聊天详情页，用 jumpToSeq 定位到该条消息（定位由 ChatDetailScreen 实现）。
     val keyboardController = LocalSoftwareKeyboardController.current
     val onOpenMessage: (ChatMessage) -> Unit = { message ->
@@ -99,15 +123,21 @@ fun ChatSearchScreen(chatId: String) {
     when (LocalUiMode.current) {
         UiMode.Miuix -> ChatSearchMiuix(
             keyword = keyword,
+            category = category,
             state = state,
             onKeywordChange = onKeywordChange,
+            onCategoryChange = onCategoryChange,
+            onRetry = onRetry,
             onBack = onBack,
             onOpenMessage = onOpenMessage,
         )
         UiMode.Material -> ChatSearchMaterial(
             keyword = keyword,
+            category = category,
             state = state,
             onKeywordChange = onKeywordChange,
+            onCategoryChange = onCategoryChange,
+            onRetry = onRetry,
             onBack = onBack,
             onOpenMessage = onOpenMessage,
         )
