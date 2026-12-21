@@ -193,6 +193,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.RoundedCornerCompat
 import androidx.core.view.ViewCompat
@@ -2108,6 +2109,7 @@ private fun MultiPartBubbleMaterial(
     val partPlaceholderTextColor = if (isCustomBubbleColor) content else colorScheme.onSecondaryContainer
     val context = androidx.compose.ui.platform.LocalContext.current
     val uriHandler = remember(context) { openLinkHandler(context) }
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp.toFloat()
     // 只有「文字 + 小黄脸」时走行内渲染：表情和文字同高，不单独占一行/放大。
     if (message.parts.none {
             it.kind == ChatPartKind.IMAGE && !it.isSystemFace && !it.isSuperEmoji
@@ -2140,22 +2142,22 @@ private fun MultiPartBubbleMaterial(
                         )
                         ChatPartKind.IMAGE -> {
                             val emojiPart = part.emojiImage
-                            val ratio = remember(
-                                part.imagePath,
-                                part.imageWidth,
-                                part.imageHeight,
-                            ) {
-                                val raw = if (part.imageWidth > 0 && part.imageHeight > 0) {
-                                    part.imageWidth.toFloat() / part.imageHeight
-                                } else {
-                                    1.4f
-                                }
-                                if (emojiPart) raw.coerceIn(0.5f, 2f) else raw.coerceIn(0.6f, 1.8f)
-                            }
-                            val imageModifier = if (emojiPart) {
-                                Modifier.width(110.dp).aspectRatio(ratio)
+                            val rawRatio = if (part.imageWidth > 0 && part.imageHeight > 0) {
+                                part.imageWidth.toFloat() / part.imageHeight
                             } else {
-                                Modifier.widthIn(max = 200.dp).aspectRatio(ratio)
+                                1.4f
+                            }
+                            // 长截图：保持宽度、限制高度，顶部对齐 + 按宽采样只解顶部区域（避免细条/超纹理上限）。
+                            val isLongPart = !emojiPart && rawRatio < 0.6f
+                            val ratio = if (emojiPart) rawRatio.coerceIn(0.5f, 2f) else rawRatio.coerceIn(0.6f, 1.8f)
+                            val longMaxHeight = remember(screenHeightDp) {
+                                minOf(280f, screenHeightDp * 0.4f).coerceAtLeast(120f).dp
+                            }
+                            val longHeight = minOf(200f / rawRatio.coerceAtLeast(0.05f), longMaxHeight.value).dp
+                            val imageModifier = when {
+                                emojiPart -> Modifier.width(110.dp).aspectRatio(ratio)
+                                isLongPart -> Modifier.width(200.dp).height(longHeight)
+                                else -> Modifier.widthIn(max = 200.dp).aspectRatio(ratio)
                             }
                             Box(
                                 modifier = imageModifier
@@ -2192,12 +2194,16 @@ private fun MultiPartBubbleMaterial(
                                         contentDescription = imageLabel,
                                         contentScale = if (emojiPart) {
                                             ContentScale.Fit
+                                        } else if (isLongPart) {
+                                            ContentScale.FillWidth
                                         } else {
                                             ContentScale.Crop
                                         },
+                                        alignment = if (isLongPart) Alignment.TopCenter else Alignment.Center,
                                         modifier = Modifier.fillMaxSize(),
                                         // 气泡内图片最大 200dp 宽：按显示尺寸解码，避免 960px 大图占用 GPU 纹理。
-                                        maxDimension = if (emojiPart) 256 else 512,
+                                        maxDimension = if (emojiPart) 256 else if (isLongPart) 720 else 512,
+                                        topCropAspect = if (isLongPart) 200f / longHeight.value else null,
                                     )
                                 } else {
                                     Icon(
@@ -2262,17 +2268,23 @@ private fun ImageBubbleMaterial(
         colorScheme.onSecondaryContainer.copy(alpha = 0.9f)
     }
     val placeholderTextColor = if (isCustomBubbleColor) content else colorScheme.onSecondaryContainer
-    val ratio = remember(message.imagePath, message.imageWidth, message.imageHeight) {
-        when {
-            message.imageWidth > 0 && message.imageHeight > 0 ->
-                message.imageWidth.toFloat() / message.imageHeight
-            else -> 1.4f
-        }.coerceIn(0.6f, 1.8f)
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp.toFloat()
+    val rawRatio = when {
+        message.imageWidth > 0 && message.imageHeight > 0 ->
+            message.imageWidth.toFloat() / message.imageHeight
+        else -> 1.4f
     }
+    // 长截图：保持 220dp 宽度、高度封顶，顶部对齐展示（完整内容点开详情页看）。
+    val isLongImage = rawRatio < 0.6f
+    val ratio = rawRatio.coerceIn(0.6f, 1.8f)
+    val longMaxHeight = remember(screenHeightDp) {
+        minOf(280f, screenHeightDp * 0.4f).coerceAtLeast(120f).dp
+    }
+    val longHeight = minOf(220f / rawRatio.coerceAtLeast(0.05f), longMaxHeight.value).dp
     Box(
         modifier = Modifier
             .width(220.dp)
-            .height((220f / ratio).dp)
+            .height(if (isLongImage) longHeight else (220f / ratio).dp)
             .clip(chatBubbleShapeFor(position, message.isMe))
             .background(placeholderBrush)
             .clickable {
@@ -2294,9 +2306,11 @@ private fun ImageBubbleMaterial(
             AnimatedOrStaticImage(
                 path = message.imagePath,
                 contentDescription = stringResource(R.string.chat_image_message),
-                contentScale = ContentScale.Crop,
+                contentScale = if (isLongImage) ContentScale.FillWidth else ContentScale.Crop,
+                alignment = if (isLongImage) Alignment.TopCenter else Alignment.Center,
                 modifier = Modifier.fillMaxSize(),
-                maxDimension = 512,
+                maxDimension = if (isLongImage) 720 else 512,
+                topCropAspect = if (isLongImage) 220f / longHeight.value else null,
             )
         } else {
             Icon(

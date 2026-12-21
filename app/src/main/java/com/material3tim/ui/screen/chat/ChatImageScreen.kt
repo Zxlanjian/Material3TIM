@@ -1,17 +1,27 @@
 package com.material3tim.ui.screen.chat
 
+import android.content.ClipData
 import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Rect
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -23,6 +33,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -31,12 +42,21 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Forward
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -48,27 +68,46 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.material3tim.BuildConfig
 import com.material3tim.R
 import com.material3tim.data.source.AppDataSources
+import com.material3tim.ui.LocalUiMode
+import com.material3tim.ui.UiMode
 import com.material3tim.ui.component.AnimatedOrStaticImage
+import com.material3tim.ui.component.material.OffsetAnchoredExpressiveMenu
+import com.material3tim.ui.component.miuix.glass.GlassMenuEntry
+import com.material3tim.ui.component.miuix.glass.GlassMenuHost
+import com.material3tim.ui.component.miuix.glass.GlassMenuState
+import com.material3tim.ui.component.miuix.glass.LocalGlassMenu
 import com.material3tim.ui.navigation3.LocalNavigator
 import com.material3tim.ui.navigation3.Route
 import kotlinx.coroutines.Dispatchers
@@ -76,18 +115,47 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import top.yukonga.miuix.kmp.glass.glassPopupAnchor
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Download as MiuixDownload
+import top.yukonga.miuix.kmp.icon.symbol.Edit as MiuixEdit
+import top.yukonga.miuix.kmp.icon.symbol.Favorites as MiuixFavorites
+import top.yukonga.miuix.kmp.icon.symbol.Forward as MiuixForward
+import top.yukonga.miuix.kmp.icon.symbol.OpenWithOtherApp as MiuixOpenWithOtherApp
+import top.yukonga.miuix.kmp.icon.symbol.Share as MiuixShare
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /** 查看器解码像素预算：优先保留原始像素密度，仅超大图按 2 的幂降采样避免 OOM。 */
 private const val ViewerMaxDecodePixels = 12_000_000L
 private const val ViewerHardMaxDecodePixels = 20_000_000L
 
+/** 长图判定阈值：宽/高 < 0.6（与聊天页气泡缩略图一致）。 */
+private const val LongImageAspectThreshold = 0.6f
+
+/** 长图分块解码的目标显示高度（像素）：单块解码位图高度不超过 ~2048，避免超 GPU 纹理上限。 */
+private const val LongImageChunkDisplayHeight = 1024
+
+/** 菜单项（文案 + 图标 + 是否可用 + 点击动作）。 */
+private data class ImageViewerMenuEntry(
+    val label: String,
+    val icon: ImageVector,
+    val enabled: Boolean = true,
+    val onClick: () -> Unit,
+)
+
 /**
  * 图片详情页：单张或同发送者多图 Pager。
  * - 先显示气泡里的缩略图（立即有画面），宿主且有 id 时后台加载原图，返回后切换；
  * - 左右滑动切换上一张/下一张（仅未放大时启用 Pager，放大后单指拖动图片）；
- * - 双指缩放 / 拖动、双击放大（再次双击还原）、单击显隐顶栏。
+ * - 双指缩放 / 拖动、双击缩放（带过渡动画，再次双击还原）、单击显隐顶栏；
+ * - 长图按屏宽显示、顶部对齐，未放大时单指纵向滚动，分块解码绘制避免超 GPU 纹理上限；
+ * - 长按图片按 LocalUiMode 弹出菜单：保存 / 编辑 / 分享 / 转发 / 添加到表情 / 更多。
  */
 @Composable
 fun ChatImageScreen(
@@ -101,6 +169,8 @@ fun ChatImageScreen(
     val navigator = LocalNavigator.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val uiMode = LocalUiMode.current
+    val imageLabel = stringResource(R.string.chat_image_message)
     var chromeVisible by remember { mutableStateOf(true) }
     var saving by remember { mutableStateOf(false) }
     val pages = remember(imagePath, chatId, msgId, elementId, gallery) {
@@ -120,6 +190,20 @@ fun ChatImageScreen(
         LocalConfiguration.current.screenWidthDp.dp.roundToPx()
     }
 
+    // 长按菜单状态：菜单针对长按那一页的 entry + 当时可保存的路径。
+    var menuVisible by remember { mutableStateOf(false) }
+    var menuEntry by remember { mutableStateOf<Route.ChatImageEntry?>(null) }
+    var menuSavePath by remember { mutableStateOf<String?>(null) }
+    var pressOffset by remember { mutableStateOf(IntOffset.Zero) }
+
+    // Miuix 玻璃菜单宿主（根级，返回手势优先关菜单）。
+    val glassMenu = remember { GlassMenuState() }
+    val menuAnchor = rememberGlassPopupAnchor()
+    val menuOwner = remember { Any() }
+    DisposableEffect(menuOwner) {
+        onDispose { glassMenu.hideIfOwner(menuOwner) }
+    }
+
     LaunchedEffect(chromeVisible) {
         if (chromeVisible) {
             delay(3000)
@@ -130,118 +214,334 @@ fun ChatImageScreen(
         zoomed = false
         resetToken++
         chromeVisible = true
+        menuVisible = false
     }
 
     val currentEntry = pages.getOrNull(pagerState.currentPage)
     val savePath = originalPaths[pagerState.currentPage] ?: currentEntry?.imagePath ?: imagePath
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black),
-    ) {
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier.fillMaxSize(),
-            userScrollEnabled = !zoomed,
-            beyondViewportPageCount = 1,
-        ) { pageIndex ->
-            val entry = pages[pageIndex]
-            key(entry.messageId, entry.partIndex, entry.elementId, entry.imagePath) {
-                ChatImagePage(
-                    entry = entry,
-                    screenWidthPx = screenWidthPx,
-                    resetToken = resetToken,
-                    onOriginalPathLoaded = { path -> originalPaths[pageIndex] = path },
-                    onZoomChange = { isZoomed -> if (pages.getOrNull(pagerState.currentPage) === entry) zoomed = isZoomed },
-                    onToggleChrome = { chromeVisible = !chromeVisible },
-                    onShowChrome = { chromeVisible = true },
+    fun showToast(resId: Int) {
+        Toast.makeText(context, resId, Toast.LENGTH_SHORT).show()
+    }
+
+    fun saveToGallery(path: String?) {
+        if (saving) return
+        if (path.isNullOrBlank() || !File(path).isFile) {
+            showToast(R.string.chat_image_save_failed)
+            return
+        }
+        saving = true
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                saveImageToGallery(
+                    context = context,
+                    sourceFile = File(path),
+                    bitmap = null,
                 )
             }
+            saving = false
+            showToast(if (ok) R.string.custom_image_saved_toast else R.string.chat_image_save_failed)
         }
+    }
 
-        // 悬浮顶栏：不参与布局，显隐时图片不移动
-        AnimatedVisibility(
-            visible = chromeVisible,
-            enter = fadeIn() + slideInVertically { -it },
-            exit = fadeOut() + slideOutVertically { -it },
-            modifier = Modifier.align(Alignment.TopCenter),
+    fun runImageIntent(path: String?, action: String, failRes: Int) {
+        if (path.isNullOrBlank() || !File(path).isFile) {
+            showToast(failRes)
+            return
+        }
+        scope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                createShareableImageUri(context, File(path))
+            }
+            val ok = uri != null && startImageIntent(context, uri, action)
+            if (!ok) showToast(failRes)
+        }
+    }
+
+    fun runAddFavorite(entry: Route.ChatImageEntry?) {
+        if (entry == null) return
+        if (AppDataSources.emojiSource == null ||
+            entry.chatId.isBlank() || entry.msgId == 0L || entry.elementId == 0L
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Black.copy(alpha = 0.62f), Color.Transparent),
-                        ),
+            showToast(R.string.custom_image_favorite_failed)
+            return
+        }
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    AppDataSources.emojiSource?.addMessageToFavorites(
+                        entry.chatId,
+                        entry.msgId,
+                        entry.elementId,
+                    ) == true
+                }.getOrDefault(false)
+            }
+            showToast(if (ok) R.string.custom_image_favorite_success else R.string.custom_image_favorite_failed)
+        }
+    }
+
+    fun runForward(entry: Route.ChatImageEntry?) {
+        if (entry == null || entry.chatId.isBlank() || entry.msgId == 0L) {
+            showToast(R.string.chat_forward_unsupported)
+            return
+        }
+        navigator.push(
+            Route.Forward(
+                srcChatId = entry.chatId,
+                msgIds = listOf(entry.msgId),
+                preview = imageLabel,
+            ),
+        )
+    }
+
+    // 菜单项（图标随 UI 模式切换）。
+    val menuEntryForAction = menuEntry
+    val menuPathForAction = menuSavePath ?: menuEntryForAction?.imagePath
+    val canAddFavorite = menuEntryForAction != null &&
+        menuEntryForAction.chatId.isNotBlank() &&
+        menuEntryForAction.msgId != 0L &&
+        menuEntryForAction.elementId != 0L
+    val saveLabel = stringResource(R.string.custom_image_save)
+    val editLabel = stringResource(R.string.custom_image_edit)
+    val shareLabel = stringResource(R.string.custom_image_share)
+    val forwardLabel = stringResource(R.string.custom_image_forward)
+    val favoriteLabel = stringResource(R.string.custom_image_add_favorite)
+    val moreLabel = stringResource(R.string.custom_image_more)
+    val viewerEntries: List<ImageViewerMenuEntry> = buildList {
+        val saveIcon = if (uiMode == UiMode.Miuix) MiuixIcons.Symbol.MiuixDownload.toImageVector() else Icons.Filled.Download
+        val editIcon = if (uiMode == UiMode.Miuix) MiuixIcons.Symbol.MiuixEdit.toImageVector() else Icons.Filled.Edit
+        val shareIcon = if (uiMode == UiMode.Miuix) MiuixIcons.Symbol.MiuixShare.toImageVector() else Icons.Filled.Share
+        val forwardIcon = if (uiMode == UiMode.Miuix) MiuixIcons.Symbol.MiuixForward.toImageVector() else Icons.AutoMirrored.Filled.Forward
+        val favoriteIcon = if (uiMode == UiMode.Miuix) MiuixIcons.Symbol.MiuixFavorites.toImageVector() else Icons.Filled.Star
+        val moreIcon = if (uiMode == UiMode.Miuix) MiuixIcons.Symbol.MiuixOpenWithOtherApp.toImageVector() else Icons.Filled.MoreHoriz
+        add(
+            ImageViewerMenuEntry(
+                label = saveLabel,
+                icon = saveIcon,
+                onClick = { saveToGallery(menuPathForAction) },
+            ),
+        )
+        add(
+            ImageViewerMenuEntry(
+                label = editLabel,
+                icon = editIcon,
+                onClick = {
+                    runImageIntent(menuPathForAction, Intent.ACTION_EDIT, R.string.custom_image_edit_unavailable)
+                },
+            ),
+        )
+        add(
+            ImageViewerMenuEntry(
+                label = shareLabel,
+                icon = shareIcon,
+                onClick = {
+                    runImageIntent(menuPathForAction, Intent.ACTION_SEND, R.string.custom_image_share_failed)
+                },
+            ),
+        )
+        add(
+            ImageViewerMenuEntry(
+                label = forwardLabel,
+                icon = forwardIcon,
+                onClick = { runForward(menuEntryForAction) },
+            ),
+        )
+        // 添加到表情：需要宿主消息 id；无效/独立 App 时隐藏该项。
+        if (canAddFavorite) {
+            add(
+                ImageViewerMenuEntry(
+                    label = favoriteLabel,
+                    icon = favoriteIcon,
+                    onClick = { runAddFavorite(menuEntryForAction) },
+                ),
+            )
+        }
+        add(
+            ImageViewerMenuEntry(
+                label = moreLabel,
+                icon = moreIcon,
+                onClick = {
+                    runImageIntent(menuPathForAction, Intent.ACTION_VIEW, R.string.custom_image_open_failed)
+                },
+            ),
+        )
+    }
+
+    if (uiMode == UiMode.Miuix) {
+        // Miuix：长按后等一帧让 1dp 锚点 Box 移动到按压点并完成测量上报，再交给根级宿主展开。
+        LaunchedEffect(menuVisible, uiMode) {
+            if (!menuVisible || uiMode != UiMode.Miuix) return@LaunchedEffect
+            withFrameNanos { }
+            glassMenu.show(
+                owner = menuOwner,
+                anchor = menuAnchor,
+                entries = viewerEntries.map { entry ->
+                    GlassMenuEntry(
+                        label = entry.label,
+                        icon = entry.icon,
+                        enabled = entry.enabled,
+                        onClick = entry.onClick,
                     )
-                    .statusBarsPadding()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                },
+                backdrop = null,
+                onDismiss = { menuVisible = false },
+            )
+        }
+    }
+
+    CompositionLocalProvider(LocalGlassMenu provides glassMenu) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black),
+        ) {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize(),
+                userScrollEnabled = !zoomed,
+                beyondViewportPageCount = 1,
+            ) { pageIndex ->
+                val entry = pages[pageIndex]
+                key(entry.messageId, entry.partIndex, entry.elementId, entry.imagePath) {
+                    ChatImagePage(
+                        entry = entry,
+                        screenWidthPx = screenWidthPx,
+                        resetToken = resetToken,
+                        onOriginalPathLoaded = { path -> originalPaths[pageIndex] = path },
+                        onZoomChange = { isZoomed -> if (pages.getOrNull(pagerState.currentPage) === entry) zoomed = isZoomed },
+                        onToggleChrome = { chromeVisible = !chromeVisible },
+                        onShowChrome = { chromeVisible = true },
+                        onLongPress = { position, currentSavePath ->
+                            pressOffset = IntOffset(position.x.roundToInt(), position.y.roundToInt())
+                            menuEntry = entry
+                            menuSavePath = currentSavePath
+                            menuVisible = true
+                        },
+                    )
+                }
+            }
+
+            // 悬浮顶栏：不参与布局，显隐时图片不移动
+            AnimatedVisibility(
+                visible = chromeVisible,
+                enter = fadeIn() + slideInVertically { -it },
+                exit = fadeOut() + slideOutVertically { -it },
+                modifier = Modifier.align(Alignment.TopCenter),
             ) {
-                IconButton(
-                    onClick = { navigator.pop() },
+                Row(
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.35f)),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(R.string.chat_detail_back),
-                        tint = Color.White,
-                    )
-                }
-                if (pages.size > 1) {
-                    Text(
-                        text = "${pagerState.currentPage + 1} / ${pages.size}",
-                        color = Color.White,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f),
-                    )
-                } else {
-                    Spacer(Modifier.weight(1f))
-                }
-                IconButton(
-                    onClick = {
-                        if (!saving && File(savePath).isFile) {
-                            saving = true
-                            scope.launch {
-                                val ok = withContext(Dispatchers.IO) {
-                                    saveImageToGallery(
-                                        context = context,
-                                        sourceFile = File(savePath),
-                                        bitmap = null,
-                                    )
-                                }
-                                saving = false
-                                Toast.makeText(
-                                    context,
-                                    if (ok) R.string.chat_image_saved else R.string.chat_image_save_failed,
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            }
-                        }
-                    },
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.35f)),
-                ) {
-                    if (saving) {
-                        CircularProgressIndicator(
-                            color = Color.White,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(20.dp),
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Black.copy(alpha = 0.62f), Color.Transparent),
+                            ),
                         )
-                    } else {
+                        .statusBarsPadding()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = { navigator.pop() },
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.35f)),
+                    ) {
                         Icon(
-                            imageVector = Icons.Filled.Download,
-                            contentDescription = stringResource(R.string.chat_image_save),
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.chat_detail_back),
                             tint = Color.White,
                         )
                     }
+                    if (pages.size > 1) {
+                        Text(
+                            text = "${pagerState.currentPage + 1} / ${pages.size}",
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                    IconButton(
+                        onClick = {
+                            runImageIntent(savePath, Intent.ACTION_EDIT, R.string.custom_image_edit_unavailable)
+                        },
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.35f)),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = editLabel,
+                            tint = Color.White,
+                        )
+                    }
+                    IconButton(
+                        onClick = { saveToGallery(savePath) },
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.35f)),
+                    ) {
+                        if (saving) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Download,
+                                contentDescription = stringResource(R.string.chat_image_save),
+                                tint = Color.White,
+                            )
+                        }
+                    }
                 }
+            }
+
+            if (uiMode == UiMode.Miuix) {
+                // 1dp 透明锚点：放在长按点，GlassTransformPopup 从该点展开/收缩。
+                Box(
+                    modifier = Modifier
+                        .offset { pressOffset }
+                        .size(1.dp)
+                        .glassPopupAnchor(anchor = menuAnchor, cornerRadius = 24.dp, floating = true),
+                )
+            } else {
+                // M3E：从长按点弹出 Expressive 下拉菜单。
+                OffsetAnchoredExpressiveMenu(
+                    expanded = menuVisible,
+                    onDismissRequest = { menuVisible = false },
+                    anchorOffset = pressOffset,
+                ) {
+                    viewerEntries.forEachIndexed { index, entry ->
+                        SelectableDropdownMenuItem(
+                            text = { Text(entry.label) },
+                            selected = false,
+                            enabled = entry.enabled,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = entry.icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(MenuDefaults.LeadingIconSize),
+                                )
+                            },
+                            shapes = MenuDefaults.itemShape(index = index, count = viewerEntries.size),
+                            onClick = {
+                                menuVisible = false
+                                entry.onClick()
+                            },
+                        )
+                    }
+                }
+            }
+
+            if (uiMode == UiMode.Miuix) {
+                GlassMenuHost(glassMenu)
             }
         }
     }
@@ -256,14 +556,27 @@ private fun ChatImagePage(
     onZoomChange: (Boolean) -> Unit,
     onToggleChrome: () -> Unit,
     onShowChrome: () -> Unit,
+    onLongPress: (Offset, String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val viewConfiguration = LocalViewConfiguration.current
+    val doubleTapTimeout = viewConfiguration.doubleTapTimeoutMillis
     var scale by remember(entry.imagePath, entry.chatId, entry.msgId, entry.elementId) {
         mutableFloatStateOf(1f)
     }
     var offset by remember(entry.imagePath, entry.chatId, entry.msgId, entry.elementId) {
         mutableStateOf(Offset.Zero)
     }
+    // 长图纵向滚动偏移（显示坐标，未缩放时的像素）。
+    var scrollY by remember(entry.imagePath, entry.chatId, entry.msgId, entry.elementId) {
+        mutableFloatStateOf(0f)
+    }
+    var animationJob by remember(entry.imagePath, entry.chatId, entry.msgId, entry.elementId) {
+        mutableStateOf<Job?>(null)
+    }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    var imageBounds by remember(entry.imagePath) { mutableStateOf<Pair<Int, Int>?>(null) }
     var originalPath by remember(entry.imagePath, entry.chatId, entry.msgId, entry.elementId) {
         mutableStateOf<String?>(null)
     }
@@ -280,18 +593,75 @@ private fun ChatImagePage(
     val latestOnToggleChrome by rememberUpdatedState(onToggleChrome)
     val latestOnShowChrome by rememberUpdatedState(onShowChrome)
     val latestOnOriginalLoaded by rememberUpdatedState(onOriginalPathLoaded)
+    val latestOnLongPress by rememberUpdatedState(onLongPress)
 
-    LaunchedEffect(resetToken) {
+    val displayPath = originalPath ?: entry.imagePath
+    val bounds = imageBounds
+    val isLongImage = bounds != null && bounds.first > 0 && bounds.second > 0 &&
+        bounds.first.toFloat() / bounds.second.toFloat() < LongImageAspectThreshold
+    val displayHeight = if (bounds != null && bounds.first > 0 && viewportSize.width > 0) {
+        viewportSize.width.toFloat() * bounds.second.toFloat() / bounds.first.toFloat()
+    } else {
+        0f
+    }
+    val currentIsLong by rememberUpdatedState(isLongImage)
+    val currentDisplayHeight by rememberUpdatedState(displayHeight)
+    val currentSavePath by rememberUpdatedState(displayPath)
+
+    fun cancelAnimation() {
+        animationJob?.cancel()
+        animationJob = null
+    }
+
+    fun resetTransform() {
+        cancelAnimation()
         scale = 1f
         offset = Offset.Zero
+        scrollY = 0f
+    }
+
+    fun animateTransform(toScale: Float, toOffset: Offset, toScroll: Float) {
+        cancelAnimation()
+        val fromScale = scale
+        val fromOffset = offset
+        val fromScroll = scrollY
+        animationJob = scope.launch {
+            animate(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            ) { t, _ ->
+                scale = fromScale + (toScale - fromScale) * t
+                offset = Offset(
+                    x = fromOffset.x + (toOffset.x - fromOffset.x) * t,
+                    y = fromOffset.y + (toOffset.y - fromOffset.y) * t,
+                )
+                scrollY = fromScroll + (toScroll - fromScroll) * t
+                latestOnZoomChange(scale > 1.02f)
+            }
+        }
+    }
+
+    LaunchedEffect(resetToken) {
+        resetTransform()
         latestOnZoomChange(false)
     }
-    LaunchedEffect(originalBitmap, originalAnimatedPath) {
-        if (originalBitmap != null || originalAnimatedPath != null) {
-            scale = 1f
-            offset = Offset.Zero
+    LaunchedEffect(originalBitmap, originalAnimatedPath, originalPath) {
+        if (originalBitmap != null || originalAnimatedPath != null || originalPath != null) {
+            resetTransform()
             latestOnZoomChange(false)
         }
+    }
+    LaunchedEffect(displayPath) {
+        if (displayPath.isBlank()) {
+            imageBounds = null
+            return@LaunchedEffect
+        }
+        val decoded = withContext(Dispatchers.IO) { decodeImageBounds(displayPath) }
+        if (decoded != null) {
+            imageBounds = decoded
+        }
+        scrollY = 0f
     }
     LaunchedEffect(entry.imagePath, entry.chatId, entry.msgId, entry.elementId) {
         if (AppDataSources.messageSource == null) return@LaunchedEffect
@@ -312,13 +682,23 @@ private fun ChatImagePage(
                 originalPath = loadedPath
                 latestOnOriginalLoaded(loadedPath)
             } else {
-                val bitmap = withContext(Dispatchers.IO) {
-                    decodeViewerBitmap(loadedPath, screenWidthPx)
-                }
-                if (bitmap != null) {
-                    originalBitmap = bitmap
+                val loadedBounds = withContext(Dispatchers.IO) { decodeImageBounds(loadedPath) }
+                val loadedIsLong = loadedBounds != null &&
+                    loadedBounds.first > 0 && loadedBounds.second > 0 &&
+                    loadedBounds.first.toFloat() / loadedBounds.second.toFloat() < LongImageAspectThreshold
+                if (loadedIsLong) {
+                    // 长图不整张解码：详情页交给分块解码绘制，避免单张位图高度超 GPU 纹理上限。
                     originalPath = loadedPath
                     latestOnOriginalLoaded(loadedPath)
+                } else {
+                    val bitmap = withContext(Dispatchers.IO) {
+                        decodeViewerBitmap(loadedPath, screenWidthPx)
+                    }
+                    if (bitmap != null) {
+                        originalBitmap = bitmap
+                        originalPath = loadedPath
+                        latestOnOriginalLoaded(loadedPath)
+                    }
                 }
             }
         }
@@ -327,76 +707,166 @@ private fun ChatImagePage(
 
     val imageModifier = Modifier
         .fillMaxSize()
-        .pointerInput(entry.imagePath) {
+        .pointerInput(entry.imagePath, entry.chatId, entry.msgId, entry.elementId) {
             var lastTapUptime = 0L
             var lastTapPos = Offset.Zero
             var pendingSingleTap: Job? = null
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
+                cancelAnimation()
                 var moved = false
                 var maxPointerCount = 1
-                var totalPan = Offset.Zero
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val pressed = event.changes.filter { it.pressed }
-                    val zoom = event.calculateZoom()
-                    val pan = event.calculatePan()
-                    maxPointerCount = maxOf(maxPointerCount, pressed.size)
-                    totalPan += pan
-                    if (maxPointerCount > 1 || totalPan.getDistance() > 8f) moved = true
-                    val newScale = (scale * zoom).coerceIn(1f, 6f)
-                    if (newScale <= 1.02f) {
-                        scale = 1f
-                        offset = Offset.Zero
-                    } else {
-                        scale = newScale
-                        val maxX = size.width * (scale - 1f) / 2f
-                        val maxY = size.height * (scale - 1f) / 2f
-                        offset = Offset(
-                            x = (offset.x + pan.x).coerceIn(-maxX, maxX),
-                            y = (offset.y + pan.y).coerceIn(-maxY, maxY),
-                        )
-                    }
-                    val zoomActive = maxPointerCount > 1 || scale > 1.02f
-                    latestOnZoomChange(scale > 1.02f)
-                    if (zoomActive) {
-                        event.changes.forEach {
-                            if (it.positionChanged()) it.consume()
-                        }
-                    }
-                    if (pressed.isEmpty()) break
-                }
-                if (!moved) {
-                    val now = System.currentTimeMillis()
-                    val tapPos = down.position
-                    val isDoubleTap = now - lastTapUptime < 320L &&
-                        (tapPos - lastTapPos).getDistance() < 100f
-                    if (isDoubleTap) {
-                        pendingSingleTap?.cancel()
-                        pendingSingleTap = null
-                        lastTapUptime = 0L
-                        if (scale > 1.2f) {
-                            scale = 1f
-                            offset = Offset.Zero
-                            latestOnZoomChange(false)
+                var longPressHandled = false
+                var releasedEarly = false
+                // 长按判定窗口：按住不动达到 longPressTimeout 即弹菜单（与气泡长按一致）。
+                val finishedBeforeTimeout = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                    var finished = false
+                    while (!finished) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) {
+                            finished = true
+                            releasedEarly = true
+                        } else if (pressed.size > 1) {
+                            finished = true
+                            maxPointerCount = maxOf(maxPointerCount, pressed.size)
+                            moved = true
                         } else {
-                            scale = 2.6f
-                            offset = Offset(
-                                x = (scale - 1f) * (size.width / 2f - tapPos.x),
-                                y = (scale - 1f) * (size.height / 2f - tapPos.y),
-                            )
-                            latestOnZoomChange(true)
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null || !change.pressed) {
+                                finished = true
+                                releasedEarly = true
+                            } else if (
+                                (change.position - down.position).getDistance() >
+                                viewConfiguration.touchSlop
+                            ) {
+                                finished = true
+                                moved = true
+                            }
                         }
-                        latestOnShowChrome()
-                    } else {
-                        lastTapUptime = now
-                        lastTapPos = tapPos
-                        val expected = now
-                        pendingSingleTap?.cancel()
-                        pendingSingleTap = scope.launch {
-                            delay(320L)
-                            if (lastTapUptime == expected) {
-                                latestOnToggleChrome()
+                    }
+                    true
+                } != null
+                if (!finishedBeforeTimeout && !releasedEarly && maxPointerCount == 1 && !moved) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    pendingSingleTap?.cancel()
+                    pendingSingleTap = null
+                    lastTapUptime = 0L
+                    latestOnLongPress(down.position, currentSavePath)
+                    longPressHandled = true
+                    // 长按已触发：吞掉后续事件，避免松手时误触单击/双击/翻页。
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        event.changes.forEach { it.consume() }
+                        if (event.changes.none { it.pressed }) break
+                    }
+                }
+                if (!longPressHandled) {
+                    // 0=未锁定，1=纵向（长图滚动），2=横向（交给 Pager）。
+                    var axisLocked = 0
+                    var totalPan = Offset.Zero
+                    // 长按判定窗口内已抬手：跳过拖动循环，直接进入单击/双击判定。
+                    while (!releasedEarly) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
+                        maxPointerCount = maxOf(maxPointerCount, pressed.size)
+                        val zoom = event.calculateZoom()
+                        val pan = event.calculatePan()
+                        totalPan += pan
+                        if (maxPointerCount > 1) {
+                            moved = true
+                            axisLocked = 0
+                        } else if (totalPan.getDistance() > viewConfiguration.touchSlop) {
+                            moved = true
+                        }
+                        val longMode = currentIsLong
+                        val viewHeight = size.height.toFloat()
+                        if (maxPointerCount == 1 && scale <= 1.02f && longMode) {
+                            // 未放大长图：单指纵向滚动；横向主轴不消费，留给 HorizontalPager 翻页。
+                            if (axisLocked == 0 && totalPan.getDistance() > viewConfiguration.touchSlop) {
+                                axisLocked = if (abs(totalPan.x) > abs(totalPan.y)) 2 else 1
+                            }
+                            if (axisLocked == 1) {
+                                val maxScroll = max(0f, currentDisplayHeight - viewHeight)
+                                scrollY = (scrollY - pan.y).coerceIn(0f, maxScroll)
+                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                            }
+                        } else {
+                            val newScale = (scale * zoom).coerceIn(1f, 6f)
+                            if (newScale <= 1.02f) {
+                                scale = 1f
+                                offset = Offset.Zero
+                                if (longMode) {
+                                    val maxScroll = max(0f, currentDisplayHeight - viewHeight)
+                                    scrollY = scrollY.coerceIn(0f, maxScroll)
+                                }
+                            } else {
+                                scale = newScale
+                                val maxX = size.width * (scale - 1f) / 2f
+                                if (longMode) {
+                                    // 放大后纵向 pan 直接滚动长图内容，可一路拖到图底。
+                                    offset = Offset((offset.x + pan.x).coerceIn(-maxX, maxX), 0f)
+                                    val maxScroll = max(0f, currentDisplayHeight - viewHeight / scale)
+                                    scrollY = (scrollY - pan.y / scale).coerceIn(0f, maxScroll)
+                                } else {
+                                    val maxY = viewHeight * (scale - 1f) / 2f
+                                    offset = Offset(
+                                        x = (offset.x + pan.x).coerceIn(-maxX, maxX),
+                                        y = (offset.y + pan.y).coerceIn(-maxY, maxY),
+                                    )
+                                }
+                            }
+                        }
+                        latestOnZoomChange(scale > 1.02f)
+                        if (scale > 1.02f) {
+                            event.changes.forEach {
+                                if (it.positionChanged()) it.consume()
+                            }
+                        }
+                    }
+                    if (!moved && maxPointerCount == 1) {
+                        val now = System.currentTimeMillis()
+                        val tapPos = down.position
+                        val isDoubleTap = now - lastTapUptime <= doubleTapTimeout &&
+                            (tapPos - lastTapPos).getDistance() <= viewConfiguration.touchSlop * 2
+                        if (isDoubleTap) {
+                            pendingSingleTap?.cancel()
+                            pendingSingleTap = null
+                            lastTapUptime = 0L
+                            if (scale > 1.2f) {
+                                // 还原：scale=1、offset=Zero、scrollY=0（带动画）。
+                                animateTransform(1f, Offset.Zero, 0f)
+                            } else {
+                                val targetScale = 2.6f
+                                val w = size.width.toFloat()
+                                val h = size.height.toFloat()
+                                val maxX = w * (targetScale - 1f) / 2f
+                                val targetX = ((targetScale - 1f) * (w / 2f - tapPos.x)).coerceIn(-maxX, maxX)
+                                if (currentIsLong) {
+                                    val displayH = currentDisplayHeight
+                                    val maxScroll = max(0f, displayH - h / targetScale)
+                                    val targetScroll = (
+                                        scrollY + (tapPos.y - h / 2f) * (1f - 1f / targetScale)
+                                        ).coerceIn(0f, maxScroll)
+                                    animateTransform(targetScale, Offset(targetX, 0f), targetScroll)
+                                } else {
+                                    val maxY = h * (targetScale - 1f) / 2f
+                                    val targetY = ((targetScale - 1f) * (h / 2f - tapPos.y)).coerceIn(-maxY, maxY)
+                                    animateTransform(targetScale, Offset(targetX, targetY), 0f)
+                                }
+                            }
+                            latestOnShowChrome()
+                        } else {
+                            lastTapUptime = now
+                            lastTapPos = tapPos
+                            val expected = now
+                            pendingSingleTap?.cancel()
+                            pendingSingleTap = scope.launch {
+                                delay(doubleTapTimeout)
+                                if (lastTapUptime == expected) {
+                                    latestOnToggleChrome()
+                                }
                             }
                         }
                     }
@@ -410,24 +880,40 @@ private fun ChatImagePage(
             translationY = offset.y,
         )
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        val original = originalBitmap
-        val animatedOriginal = originalAnimatedPath
-        if (original != null && animatedOriginal == null) {
-            Image(
-                bitmap = original,
-                contentDescription = stringResource(R.string.chat_image_message),
-                contentScale = ContentScale.Fit,
-                modifier = imageModifier,
-            )
-        } else {
-            AnimatedOrStaticImage(
-                path = animatedOriginal ?: entry.imagePath,
-                contentDescription = stringResource(R.string.chat_image_message),
-                contentScale = ContentScale.Fit,
-                modifier = imageModifier,
-                maxDimension = 2048,
-            )
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { viewportSize = it },
+    ) {
+        Box(modifier = imageModifier) {
+            val original = originalBitmap
+            val animatedOriginal = originalAnimatedPath
+            if (isLongImage && bounds != null && displayPath.isNotBlank()) {
+                LongImageCanvas(
+                    path = displayPath,
+                    srcWidth = bounds.first,
+                    srcHeight = bounds.second,
+                    viewportWidthPx = viewportSize.width,
+                    viewportHeightPx = viewportSize.height,
+                    scrollY = scrollY,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else if (original != null && animatedOriginal == null) {
+                Image(
+                    bitmap = original,
+                    contentDescription = stringResource(R.string.chat_image_message),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                AnimatedOrStaticImage(
+                    path = animatedOriginal ?: entry.imagePath,
+                    contentDescription = stringResource(R.string.chat_image_message),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                    maxDimension = 2048,
+                )
+            }
         }
         if (originalLoading) {
             Box(
@@ -450,9 +936,116 @@ private fun ChatImagePage(
 }
 
 /**
+ * 长图分块绘制：按显示宽度确定缩放比例，按块用 [BitmapRegionDecoder] 解码可视区域附近的分块
+ * （每块解码位图高度 ≤ ~2048、宽度 ≤ 2048），Canvas 按块 drawImage 绘制，只保留可视附近少量分块，
+ * 避免整张长图高度超过 GPU 最大纹理尺寸（常见 4096）导致无法绘制或内存爆掉。
+ */
+@Composable
+private fun LongImageCanvas(
+    path: String,
+    srcWidth: Int,
+    srcHeight: Int,
+    viewportWidthPx: Int,
+    viewportHeightPx: Int,
+    scrollY: Float,
+    modifier: Modifier = Modifier,
+) {
+    if (srcWidth <= 0 || srcHeight <= 0 || viewportWidthPx <= 0 || viewportHeightPx <= 0) {
+        Box(modifier)
+        return
+    }
+    val displayWidth = viewportWidthPx.toFloat()
+    val scaleToDisplay = displayWidth / srcWidth.toFloat()
+    val chunkDisplayHeight = LongImageChunkDisplayHeight.toFloat()
+    val chunkSrcHeight = max(256, (chunkDisplayHeight / scaleToDisplay).toInt())
+    val chunkCount = (srcHeight + chunkSrcHeight - 1) / chunkSrcHeight
+    val chunks = remember(path, chunkSrcHeight) { mutableStateMapOf<Int, ImageBitmap>() }
+    // 分块加载范围按未缩放视口高度估算（上下各多留一块，放大后仍覆盖可视区）。
+    val visibleContentHeight = viewportHeightPx.toFloat()
+    val firstNeeded = ((scrollY - chunkDisplayHeight) / chunkDisplayHeight)
+        .toInt().coerceAtLeast(0)
+    val lastNeeded = ((scrollY + visibleContentHeight + chunkDisplayHeight) / chunkDisplayHeight)
+        .toInt().coerceAtMost(chunkCount - 1)
+
+    LaunchedEffect(path, chunkSrcHeight, firstNeeded, lastNeeded) {
+        val missing = (firstNeeded..lastNeeded).filter { it !in chunks }
+        if (missing.isNotEmpty()) {
+            val loaded = withContext(Dispatchers.IO) {
+                missing.mapNotNull { index ->
+                    val top = index * chunkSrcHeight
+                    val bottom = minOf(srcHeight, top + chunkSrcHeight)
+                    decodeLongImageChunk(path, srcWidth, top, bottom)?.let { index to it }
+                }
+            }
+            loaded.forEach { (index, bitmap) -> chunks[index] = bitmap }
+        }
+        // 只保留可视区域附近的分块，回收远处位图。
+        val keepFrom = firstNeeded - 1
+        val keepTo = lastNeeded + 1
+        chunks.keys.filter { it < keepFrom || it > keepTo }.forEach { chunks.remove(it) }
+    }
+
+    Canvas(modifier = modifier) {
+        if (chunks.isEmpty()) return@Canvas
+        clipRect {
+            translate(top = -scrollY) {
+                for (index in 0 until chunkCount) {
+                    val bitmap = chunks[index] ?: continue
+                    val top = index * chunkDisplayHeight
+                    if (top + chunkDisplayHeight < scrollY - 2f ||
+                        top > scrollY + size.height + 2f
+                    ) {
+                        continue
+                    }
+                    val dstHeight = bitmap.height * displayWidth / bitmap.width
+                    drawImage(
+                        image = bitmap,
+                        srcOffset = IntOffset.Zero,
+                        srcSize = IntSize(bitmap.width, bitmap.height),
+                        dstOffset = IntOffset(0, top.roundToInt()),
+                        dstSize = IntSize(displayWidth.roundToInt(), dstHeight.roundToInt()),
+                        filterQuality = FilterQuality.Medium,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 解码长图的一块区域（[top]..[bottom] 源像素）：按宽度限制采样，解码位图高度不超过 ~2048。 */
+private fun decodeLongImageChunk(
+    path: String,
+    srcWidth: Int,
+    top: Int,
+    bottom: Int,
+): ImageBitmap? = runCatching {
+    if (bottom <= top) return null
+    // 解码宽度上限 2048（超宽图 2 倍采样）；正常手机截屏（1080~1440 宽）保持原像素。
+    var sample = 1
+    while (srcWidth / sample > 2048 && sample < 8) sample *= 2
+    val options = BitmapFactory.Options().apply {
+        inSampleSize = sample
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+    }
+    val decoder = java.io.FileInputStream(path).use { BitmapRegionDecoder.newInstance(it, false) }
+    try {
+        decoder.decodeRegion(Rect(0, top, srcWidth, bottom), options)
+    } finally {
+        decoder.recycle()
+    }?.asImageBitmap()
+}.getOrNull()
+
+/** 只读图片宽高（不分配像素）。 */
+private fun decodeImageBounds(path: String): Pair<Int, Int>? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) null else bounds.outWidth to bounds.outHeight
+}.getOrNull()
+
+/**
  * 查看器原图解码：优先保留原始像素密度（宽/高不因长图被过度降采样），
  * 只对超大图按 2 的幂 inSampleSize 降采样到像素预算内，避免 OOM；
- * 长截图（如 1080×15000）会保持原图像素，放大查看细节不糊。
+ * 长截图由分块绘制处理，不经过这里。
  */
 private fun decodeViewerBitmap(path: String, screenWidthPx: Int): ImageBitmap? = runCatching {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -511,7 +1104,7 @@ private fun isAnimatedImageFile(path: String): Boolean = runCatching {
 }.getOrDefault(false)
 
 private fun saveImageToGallery(
-    context: android.content.Context,
+    context: Context,
     sourceFile: File,
     bitmap: Bitmap?,
 ): Boolean {
@@ -555,5 +1148,75 @@ private fun saveImageToGallery(
             }
             true
         }
+    }.getOrDefault(false)
+}
+
+/**
+ * 为编辑/分享/其他应用打开准备可授权给外部应用的 content URI：
+ * 1) Q+ 优先插入 MediaStore（Pictures/Material3Tim，IS_PENDING 写完再清），不依赖模块 FileProvider 是否在宿主 manifest 中注册；
+ * 2) 失败再兜底模块自带 FileProvider（cacheDir/shared/；独立 App 形态可用，宿主 TIM 进程里失败会被吞掉）。
+ */
+private fun createShareableImageUri(context: Context, file: File): Uri? {
+    if (!file.isFile || file.length() <= 0L) return null
+    val extension = file.extension.ifBlank { "png" }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val inserted = runCatching {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "M3Tim_share_${System.currentTimeMillis()}.$extension")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/*")
+                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Material3Tim")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: return@runCatching null
+            val copied = runCatching {
+                resolver.openOutputStream(uri)?.use { out ->
+                    file.inputStream().use { it.copyTo(out) }
+                } != null
+            }.getOrDefault(false)
+            if (!copied) {
+                runCatching { resolver.delete(uri, null, null) }
+                return@runCatching null
+            }
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            runCatching { resolver.update(uri, values, null, null) }
+            uri
+        }.getOrNull()
+        if (inserted != null) return inserted
+    }
+    return runCatching {
+        val dir = File(context.cacheDir, "shared").apply { mkdirs() }
+        val dest = File(dir, "share_${System.currentTimeMillis()}.$extension")
+        file.copyTo(dest, overwrite = true)
+        androidx.core.content.FileProvider.getUriForFile(
+            context,
+            "${BuildConfig.APPLICATION_ID}.fileprovider",
+            dest,
+        )
+    }.getOrNull()
+}
+
+/** 用 content URI 拉起外部应用（编辑 ACTION_EDIT / 分享 ACTION_SEND / 其他应用打开 ACTION_VIEW）。 */
+private fun startImageIntent(context: Context, uri: Uri, action: String): Boolean {
+    val intent = when (action) {
+        Intent.ACTION_SEND -> Intent(Intent.ACTION_SEND).apply {
+            type = "image/*"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newUri(context.contentResolver, "image", uri)
+        }
+        else -> Intent(action).apply {
+            setDataAndType(uri, "image/*")
+        }
+    }
+    intent.addFlags(
+        Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or
+            Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+    )
+    return runCatching {
+        context.startActivity(intent)
+        true
     }.getOrDefault(false)
 }

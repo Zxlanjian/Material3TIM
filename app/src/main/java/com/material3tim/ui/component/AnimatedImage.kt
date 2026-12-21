@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.viewinterop.AndroidView
@@ -125,6 +126,10 @@ private fun rememberAnimatedImageState(path: String?, maxDimension: Int): Animat
  *
  * [animate] = false 时强制静态渲染（如网格滚动中暂停多个动图同时播放，降低解码/绘制压力）。
  * [loadEnabled] = false 时只显示已缓存位图/占位，不启动新解码（滚动中延迟新图加载）。
+ *
+ * 长图缩略图（聊天页气泡）：传 [topCropAspect]（显示框的宽/高比）时，静态图改为
+ * 按宽度采样 + 只解码顶部区域（见 [rememberLocalLongImage]），配合 [alignment] = TopCenter
+ * 与 [contentScale] = FillWidth 避免长截图被压成细条/超出 GPU 纹理上限；默认 null 不启用。
  */
 @Composable
 fun AnimatedOrStaticImage(
@@ -135,17 +140,24 @@ fun AnimatedOrStaticImage(
     animate: Boolean = true,
     loadEnabled: Boolean = true,
     maxDimension: Int = 960,
+    alignment: Alignment = Alignment.Center,
+    topCropAspect: Float? = null,
 ) {
     if (path.isNullOrBlank()) return
     // JPG 不可能是动图：直接走静态 bitmap 缓存路径，避免为每张照片启动 ImageDecoder。
     // 滚动暂停（loadEnabled=false）：只读缓存不解码；未缓存显示占位。
     if (!loadEnabled) {
-        val bitmap = rememberCachedLocalImage(path, maxDimension)
+        val bitmap = if (topCropAspect != null) {
+            rememberCachedLocalLongImage(path, topCropAspect, maxDimension)
+        } else {
+            rememberCachedLocalImage(path, maxDimension)
+        }
         if (bitmap != null) {
             Image(
                 bitmap = bitmap,
                 contentDescription = contentDescription,
                 contentScale = contentScale,
+                alignment = alignment,
                 modifier = modifier,
             )
         } else {
@@ -156,12 +168,17 @@ fun AnimatedOrStaticImage(
     // animate=false（表情面板静态格子）或文件本身不是动图：用 BitmapFactory 解码静态首帧，
     // 不再创建 ImageDecoder / AnimatedImageDrawable。
     if (!animate || !mayBeAnimatedFile(path)) {
-        val bitmap = rememberLocalImage(path, maxDimension)
+        val bitmap = if (topCropAspect != null) {
+            rememberLocalLongImage(path, topCropAspect, maxDimension)
+        } else {
+            rememberLocalImage(path, maxDimension)
+        }
         if (bitmap != null) {
             Image(
                 bitmap = bitmap,
                 contentDescription = contentDescription,
                 contentScale = contentScale,
+                alignment = alignment,
                 modifier = modifier,
             )
         } else {
@@ -172,12 +189,17 @@ fun AnimatedOrStaticImage(
     when (val state = rememberAnimatedImageState(path, maxDimension)) {
         is AnimatedImageState.Loading -> {
             // 解码中优先显示缓存里的静态位图：避免滚动停止/动图解码时短暂白屏闪烁。
-            val cached = rememberCachedLocalImage(path, maxDimension)
+            val cached = if (topCropAspect != null) {
+                rememberCachedLocalLongImage(path, topCropAspect, maxDimension)
+            } else {
+                rememberCachedLocalImage(path, maxDimension)
+            }
             if (cached != null) {
                 Image(
                     bitmap = cached,
                     contentDescription = contentDescription,
                     contentScale = contentScale,
+                    alignment = alignment,
                     modifier = modifier,
                 )
             } else {
@@ -206,12 +228,17 @@ fun AnimatedOrStaticImage(
             )
         }
         AnimatedImageState.Static -> {
-            val bitmap = rememberLocalImage(path, maxDimension)
+            val bitmap = if (topCropAspect != null) {
+                rememberLocalLongImage(path, topCropAspect, maxDimension)
+            } else {
+                rememberLocalImage(path, maxDimension)
+            }
             if (bitmap != null) {
                 Image(
                     bitmap = bitmap,
                     contentDescription = contentDescription,
                     contentScale = contentScale,
+                    alignment = alignment,
                     modifier = modifier,
                 )
             } else {

@@ -58,6 +58,7 @@
     <string name="custom_image_more">更多</string>
     <string name="custom_image_edit_unavailable">没有可用的图片编辑器</string>
     <string name="custom_image_share_failed">分享失败</string>
+    <string name="custom_image_open_failed">无法用其他应用打开</string>
     <string name="custom_image_saved_toast">已保存到相册</string>
     <string name="custom_image_favorite_success">已添加到表情</string>
     <string name="custom_image_favorite_failed">添加失败</string>
