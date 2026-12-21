@@ -481,6 +481,17 @@ interface ChatSettingSource {
 
     /** 在指定会话里搜索聊天记录（关键字）；失败返回 null。阻塞，需在 IO 线程调用。 */
     fun searchChatMessages(chatId: String, keyword: String, limit: Int = 50): List<ChatMessage>? = null
+
+    /**
+     * 按消息类型筛选会话聊天记录（[category] 见 UI 侧 ChatSearchCategory.key）；
+     * [keyword] 为空时表示按类型列出最近记录。失败返回 null。阻塞，需在 IO 线程调用。
+     */
+    fun searchChatMessagesByType(
+        chatId: String,
+        keyword: String,
+        category: String,
+        limit: Int = 50,
+    ): List<ChatMessage>? = null
 }
 
 /** 加好友/群：按 QQ 号 / 手机号 / 群号搜索，及加好友/加群/扫一扫入口。 */

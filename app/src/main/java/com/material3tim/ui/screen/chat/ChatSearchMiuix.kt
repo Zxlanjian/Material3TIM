@@ -1,6 +1,7 @@
 package com.material3tim.ui.screen.chat
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -57,6 +59,7 @@ import com.material3tim.ui.component.miuix.glass.rememberPageBackdrop
 import com.material3tim.ui.component.miuix.hyper.HyperTopAppBar
 import com.material3tim.ui.theme.LocalEnableBlur
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
@@ -81,8 +84,11 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 @Composable
 internal fun ChatSearchMiuix(
     keyword: String,
+    category: ChatSearchCategory,
     state: ChatSearchUiState,
     onKeywordChange: (String) -> Unit,
+    onCategoryChange: (ChatSearchCategory) -> Unit,
+    onRetry: () -> Unit,
     onBack: () -> Unit,
     onOpenMessage: (ChatMessage) -> Unit,
 ) {
@@ -142,6 +148,10 @@ internal fun ChatSearchMiuix(
                         keyword = keyword,
                         onKeywordChange = onKeywordChange,
                     )
+                    ChatSearchCategoriesMiuix(
+                        selected = category,
+                        onSelect = onCategoryChange,
+                    )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -157,11 +167,40 @@ internal fun ChatSearchMiuix(
                             }
 
                             ChatSearchUiState.Empty -> {
-                                ChatSearchHintMiuix(stringResource(R.string.chat_search_record_empty))
+                                ChatSearchHintMiuix(
+                                    stringResource(
+                                        if (category == ChatSearchCategory.ALL) {
+                                            R.string.chat_search_record_empty
+                                        } else {
+                                            R.string.chat_search_category_empty
+                                        },
+                                    ),
+                                )
                             }
 
                             ChatSearchUiState.Failed -> {
-                                ChatSearchHintMiuix(stringResource(R.string.chat_search_failed))
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.chat_search_failed),
+                                        fontSize = 14.sp,
+                                        color = colorScheme.onSurfaceVariantSummary,
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    Card(
+                                        onClick = onRetry,
+                                        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.chat_search_retry),
+                                            fontSize = 14.sp,
+                                            color = colorScheme.primary,
+                                        )
+                                    }
+                                }
                             }
 
                             ChatSearchUiState.HostOnly -> {
@@ -276,6 +315,44 @@ private fun ChatSearchFieldMiuix(
                         modifier = Modifier.size(18.dp),
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatSearchCategoriesMiuix(
+    selected: ChatSearchCategory,
+    onSelect: (ChatSearchCategory) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ChatSearchCategory.entries.forEach { item ->
+            val isSelected = item == selected
+            Card(
+                onClick = { onSelect(item) },
+                showIndication = true,
+                insideMargin = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
+                colors = if (isSelected) {
+                    CardDefaults.defaultColors(
+                        color = colorScheme.primaryContainer,
+                        contentColor = colorScheme.onPrimaryContainer,
+                    )
+                } else {
+                    CardDefaults.defaultColors()
+                },
+            ) {
+                Text(
+                    text = stringResource(item.labelRes),
+                    fontSize = 13.sp,
+                    color = if (isSelected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+                    maxLines = 1,
+                )
             }
         }
     }

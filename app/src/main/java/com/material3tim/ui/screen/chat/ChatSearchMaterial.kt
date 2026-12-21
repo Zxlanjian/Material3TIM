@@ -27,12 +27,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -62,8 +66,11 @@ import com.material3tim.ui.component.material.expressiveTopAppBarColors
 @Composable
 internal fun ChatSearchMaterial(
     keyword: String,
+    category: ChatSearchCategory,
     state: ChatSearchUiState,
     onKeywordChange: (String) -> Unit,
+    onCategoryChange: (ChatSearchCategory) -> Unit,
+    onRetry: () -> Unit,
     onBack: () -> Unit,
     onOpenMessage: (ChatMessage) -> Unit,
 ) {
@@ -102,6 +109,10 @@ internal fun ChatSearchMaterial(
                 keyword = keyword,
                 onKeywordChange = onKeywordChange,
             )
+            ChatSearchCategoriesMaterial(
+                selected = category,
+                onSelect = onCategoryChange,
+            )
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -122,11 +133,32 @@ internal fun ChatSearchMaterial(
                     }
 
                     ChatSearchUiState.Empty -> {
-                        ChatSearchHintMaterial(stringResource(R.string.chat_search_record_empty))
+                        ChatSearchHintMaterial(
+                            stringResource(
+                                if (category == ChatSearchCategory.ALL) {
+                                    R.string.chat_search_record_empty
+                                } else {
+                                    R.string.chat_search_category_empty
+                                },
+                            ),
+                        )
                     }
 
                     ChatSearchUiState.Failed -> {
-                        ChatSearchHintMaterial(stringResource(R.string.chat_search_failed))
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.chat_search_failed),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            TextButton(onClick = onRetry) {
+                                Text(stringResource(R.string.chat_search_retry))
+                            }
+                        }
                     }
 
                     ChatSearchUiState.HostOnly -> {
@@ -234,6 +266,28 @@ private fun ChatSearchFieldMaterial(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ChatSearchCategoriesMaterial(
+    selected: ChatSearchCategory,
+    onSelect: (ChatSearchCategory) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ChatSearchCategory.entries.forEach { item ->
+            FilterChip(
+                selected = item == selected,
+                onClick = { onSelect(item) },
+                label = { Text(stringResource(item.labelRes)) },
+            )
         }
     }
 }
