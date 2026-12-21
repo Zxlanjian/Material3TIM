@@ -257,7 +257,7 @@ private fun ProfileHeaderMiuix(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = profile.signature.ifBlank { stringResource(R.string.profile_signature) },
+                text = profile.signature.ifBlank { stringResource(R.string.contact_not_set) },
                 fontSize = 13.sp,
                 color = colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.weight(1f),
