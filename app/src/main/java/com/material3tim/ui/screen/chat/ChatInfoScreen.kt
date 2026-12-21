@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +38,7 @@ import com.material3tim.data.repository.ChatRepository
 import com.material3tim.data.repository.MessageRepository
 import com.material3tim.data.source.AppDataSources
 import com.material3tim.data.source.DataUpdate
+import com.material3tim.data.repository.ChatCustomizationStore
 import com.material3tim.data.source.LiveEvents
 import com.material3tim.ui.LocalUiMode
 import com.material3tim.ui.UiMode
@@ -178,10 +180,13 @@ fun ChatInfoScreen(chatId: String) {
     val onExit: () -> Unit = {
         navigator.popUntil { route -> route is com.material3tim.ui.navigation3.Route.Main }
     }
+    val chatCustom by ChatCustomizationStore.state.collectAsState()
+    val showOnlineInGroup = chatCustom.showOnlineInGroup
     when (LocalUiMode.current) {
         UiMode.Miuix -> ChatInfoMiuix(
             data = current,
             chatId = chatId,
+            showOnlineInGroup = showOnlineInGroup,
             onBack = onBack,
             onViewAllMembers = onViewAllMembers,
             onOpenNotice = onOpenNotice,
@@ -195,6 +200,7 @@ fun ChatInfoScreen(chatId: String) {
         UiMode.Material -> ChatInfoMaterial(
             data = current,
             chatId = chatId,
+            showOnlineInGroup = showOnlineInGroup,
             onBack = onBack,
             onViewAllMembers = onViewAllMembers,
             onOpenNotice = onOpenNotice,

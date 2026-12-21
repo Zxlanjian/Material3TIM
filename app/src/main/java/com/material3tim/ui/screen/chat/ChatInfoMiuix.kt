@@ -103,6 +103,7 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 internal fun ChatInfoMiuix(
     data: ChatInfoData,
     chatId: String,
+    showOnlineInGroup: Boolean = false,
     onBack: () -> Unit,
     onViewAllMembers: () -> Unit = {},
     onOpenNotice: () -> Unit = {},
@@ -649,7 +650,7 @@ private fun ChatInfoHeaderMiuix(
                         Modifier
                     },
                     size = 64.dp,
-                    isOnline = chat.isOnline,
+                    isOnline = chat.isOnline && (!chat.isGroup || showOnlineInGroup),
                     isGroup = chat.isGroup,
                     avatarPath = chat.avatarPath,
                 )
