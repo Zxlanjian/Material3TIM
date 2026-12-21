@@ -319,6 +319,10 @@ internal fun ChatDetailMaterial(
     showPlusOne: Boolean = false,
     jumpTarget: ChatMessage? = null,
     onJumpConsumed: () -> Unit = {},
+    /** 定位提醒：当前需要高亮脉冲的消息 id 与触发 token（token 变化即重播）。 */
+    locateHighlightId: String? = null,
+    locateHighlightToken: Int = 0,
+    onLocateMessage: (String) -> Unit = {},
     /** 跳转旧消息后与最新一页之间存在未加载历史时，向下滚动触发补齐。 */
     newerGapActive: Boolean = false,
     newerGapBoundary: Int = -1,
@@ -535,6 +539,8 @@ internal fun ChatDetailMaterial(
         }
         if (index >= 0) {
             listState.animateScrollToItem(index)
+            // 滚到位后给落点消息（引用跳转时为引用它的那条，查找记录时为目标本身）起脉冲。
+            onLocateMessage(groupedMessages[index].message.id)
             onJumpConsumed()
         }
     }
@@ -969,6 +975,8 @@ internal fun ChatDetailMaterial(
                                         isGroupChat = chat.isGroup,
                                         selfGroupName = selfGroupName,
                                         onArkGroupNoticeClick = onArkGroupNoticeClick,
+                                        locateHighlightId = locateHighlightId,
+                                        locateHighlightToken = locateHighlightToken,
                                     )
                                 }
                             }
@@ -1095,7 +1103,10 @@ internal fun ChatDetailMaterial(
                         val target = jumpTargets.getOrNull(jumpTargets.lastIndex - jumpCursor)
                         if (target != null) {
                             jumpCursor += 1
-                            fabScope.launch { listState.animateScrollToItem(target) }
+                            fabScope.launch {
+                                listState.animateScrollToItem(target)
+                                groupedMessages.getOrNull(target)?.let { onLocateMessage(it.message.id) }
+                            }
                         }
                     },
                     onBackToBottom = {
@@ -1299,13 +1310,20 @@ internal fun ChatMessageItemMaterial(
     selfGroupName: String? = null,
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
     senderRole: GroupMemberRole? = null,
+    locateHighlightId: String? = null,
+    locateHighlightToken: Int = 0,
 ) {
     val message = item.message
     if (message.isPoke && !LocalChatCustomization.current.showPokeGrayText) return
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = item.group.spacingBefore),
+            .padding(top = item.group.spacingBefore)
+            .chatLocateHighlight(
+                highlighted = message.id == locateHighlightId,
+                token = locateHighlightToken,
+                color = MaterialTheme.colorScheme.primary,
+            ),
     ) {
         message.timeSeparator?.let { separator ->
             TimeSeparatorMaterial(separator)

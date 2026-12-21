@@ -601,6 +601,23 @@ private fun ChatDetailContent(
     // 点击引用条：静默加载历史直到找到被引用消息，再让聊天页滚动定位。
     var pendingJumpMessage by remember(chat.id) { mutableStateOf<ChatMessage?>(null) }
 
+    // 定位高亮：点击撤回灰条恢复原消息、引用/查找记录跳转、未读 @我/事件 FAB 跳转后，
+    // 给「真正滚到的那条消息」加一段短暂脉冲提醒；token 递增保证同一条重复定位也能重播。
+    var locateHighlightId by remember(chat.id) { mutableStateOf<String?>(null) }
+    var locateHighlightToken by remember(chat.id) { mutableIntStateOf(0) }
+    val onLocateMessage: (String) -> Unit = { messageId ->
+        locateHighlightId = messageId
+        locateHighlightToken += 1
+    }
+    LaunchedEffect(locateHighlightId, locateHighlightToken) {
+        val currentId = locateHighlightId ?: return@LaunchedEffect
+        val token = locateHighlightToken
+        delay(ChatLocateHighlightDurationMs)
+        if (locateHighlightToken == token && locateHighlightId == currentId) {
+            locateHighlightId = null
+        }
+    }
+
     // 从「查找聊天记录」点进来：按 seq/msgId 直接取目标附近一段历史并定位。
     androidx.compose.runtime.LaunchedEffect(chat.id, jumpToSeq, jumpToMsgId, initialMessagesLoaded) {
         if ((jumpToSeq <= 0L && jumpToMsgId <= 0L) || !liveMessages) return@LaunchedEffect
@@ -2219,7 +2236,11 @@ private fun ChatDetailContent(
                     android.widget.Toast.LENGTH_SHORT,
                 ).show()
             } else {
-                scope.launch { chatListLazyState.animateScrollToItem(index) }
+                scope.launch {
+                    chatListLazyState.animateScrollToItem(index)
+                    // 滚到位后再起脉冲，避免动画在滚动途中消耗掉。
+                    onLocateMessage(target.id)
+                }
             }
         }
         CompositionLocalProvider(
@@ -2264,6 +2285,9 @@ private fun ChatDetailContent(
             onReplyQuoteClick = onReplyQuoteClick,
             jumpTarget = pendingJumpMessage,
             onJumpConsumed = { pendingJumpMessage = null },
+            locateHighlightId = locateHighlightId,
+            locateHighlightToken = locateHighlightToken,
+            onLocateMessage = onLocateMessage,
             memberRoles = memberRoles,
             newerGapActive = hasNewerGap,
             newerGapBoundary = olderMessages.size,
@@ -2329,6 +2353,9 @@ private fun ChatDetailContent(
             onReplyQuoteClick = onReplyQuoteClick,
             jumpTarget = pendingJumpMessage,
             onJumpConsumed = { pendingJumpMessage = null },
+            locateHighlightId = locateHighlightId,
+            locateHighlightToken = locateHighlightToken,
+            onLocateMessage = onLocateMessage,
             memberRoles = memberRoles,
             newerGapActive = hasNewerGap,
             newerGapBoundary = olderMessages.size,
