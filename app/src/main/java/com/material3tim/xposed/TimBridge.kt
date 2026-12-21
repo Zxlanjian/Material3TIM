@@ -18331,6 +18331,78 @@ internal object TimBridge {
         }
     }
 
+    /**
+     * 打开 TIM 原生全局搜索页（UniteSearchActivity）：
+     * 证据：classes12 反编译 UniteSearchActivity.p3(Context, keyword, fromType) / u3(...)，
+     * 内部 new Intent(ctx, UniteSearchActivity) + putExtra("keyword"/"fromType"/"source")。
+     * 优先反射调 p3，失败回退显式 Intent。主线程执行；失败返回 false 由 UI 回退内核搜索。
+     */
+    fun openNativeSearch(keyword: String): Boolean {
+        if (!isHost) return false
+        return try {
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                openNativeSearchOnMain(keyword)
+            } else {
+                val latch = CountDownLatch(1)
+                var result = false
+                mainHandler.post {
+                    result = runCatching { openNativeSearchOnMain(keyword) }.getOrDefault(false)
+                    latch.countDown()
+                }
+                latch.await(800L, TimeUnit.MILLISECONDS)
+                result
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "search: openNativeSearch failed: ${t.javaClass.simpleName} ${t.message}")
+            false
+        }
+    }
+
+    private fun openNativeSearchOnMain(keyword: String): Boolean {
+        val cl = hostClassLoader() ?: return false
+        val context: Context = hostActivity() ?: appContext() ?: hostContext() ?: return false
+        var ok = false
+        var impl = ""
+        runCatching {
+            val clazz = Class.forName(
+                "com.tencent.mobileqq.search.activity.UniteSearchActivity", false, cl,
+            )
+            val p3 = clazz.methods.firstOrNull {
+                it.name == "p3" && it.parameterCount == 3 &&
+                    Context::class.java.isAssignableFrom(it.parameterTypes[0]) &&
+                    it.parameterTypes[1] == String::class.java &&
+                    it.parameterTypes[2] == Int::class.javaPrimitiveType
+            }
+            if (p3 != null) {
+                p3.invoke(null, context, keyword, 0)
+                ok = true
+                impl = "UniteSearchActivity.p3"
+            }
+        }.onFailure {
+            Log.w(TAG, "search: p3 failed: ${it.javaClass.simpleName} ${it.message}")
+        }
+        if (!ok) {
+            runCatching {
+                val clazz = Class.forName(
+                    "com.tencent.mobileqq.search.activity.UniteSearchActivity", false, cl,
+                )
+                val intent = Intent(context, clazz).apply {
+                    putExtra("keyword", keyword)
+                    putExtra("fromType", 0)
+                    putExtra("source", 0)
+                    if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+                ok = true
+                impl = "UniteSearchActivity intent"
+            }.onFailure {
+                Log.w(TAG, "search: intent failed: ${it.javaClass.simpleName} ${it.message}")
+            }
+        }
+        Log.i(TAG, "search: open native search ok=$ok impl=$impl keyword=${keyword.take(30)}")
+        return ok
+    }
+
     /** 跨会话消息搜索：复用单会话内核搜索（searchChatMessages），合并去重后按时间倒序取前 N。 */
     private fun searchMessagesGlobal(
         keyword: String,
@@ -25818,6 +25890,8 @@ internal class TimChatSettingSource : ChatSettingSource {
 internal class TimSearchSource : SearchSource {
     override fun searchAll(keyword: String, messageLimit: Int): GlobalSearchResult? =
         TimBridge.searchAll(keyword, messageLimit)
+
+    override fun openNativeSearch(keyword: String): Boolean = TimBridge.openNativeSearch(keyword)
 }
 
 internal class TimAccountSource : AccountSource {

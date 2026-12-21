@@ -106,6 +106,7 @@ import com.material3tim.ui.component.material.SearchAppBar
 import com.material3tim.ui.ChatListJumpRequests
 import com.material3tim.ui.navigation3.LocalNavigator
 import com.material3tim.ui.navigation3.Route
+import com.material3tim.ui.screen.search.openTimNativeSearch
 import com.material3tim.ui.component.material.SegmentedColumn
 import com.material3tim.ui.component.material.SnackBarHost
 import com.material3tim.ui.component.material.SegmentedItem
@@ -124,6 +125,16 @@ fun ChatPagerMaterial(
     bottomInnerPadding: Dp,
 ) {
     val navigator = LocalNavigator.current
+    val searchScope = rememberCoroutineScope()
+    // 首页搜索入口：优先拉起 TIM 原生搜索页；失败（独立 App \/ 反射失败）回退自建全局搜索页。
+    val openHomeSearch: () -> Unit = {
+        searchScope.launch {
+            if (!openTimNativeSearch("")) {
+                android.util.Log.i("Material3Tim", "search: home fallback to GlobalSearch")
+                navigator.push(Route.GlobalSearch)
+            }
+        }
+    }
     // 群助手伪会话：点卡片进入群助手二级页，其它会话保持原行为。
     // 点击会话卡片：后台预取最近消息写入预览缓存，聊天页转场第一帧即可渲染（不阻塞导航）。
     // remember(actions)：未读角标/LiveEvents 等父级重组时不重建每行的点击 lambda。
@@ -371,6 +382,7 @@ fun ChatPagerMaterial(
                     defaultContent = searchDefaultContent,
                     alwaysCollapsedTopBar = true,
                     searchContent = searchResultsContent,
+                    onSearchClick = openHomeSearch,
                 )
             }
         },
@@ -428,6 +440,7 @@ fun ChatPagerMaterial(
                             snackbarHostState = snackbarHostState,
                             defaultContent = searchDefaultContent,
                             searchContent = searchResultsContent,
+                            onSearchClick = openHomeSearch,
                         )
                     }
                 }

@@ -15,6 +15,7 @@ import com.material3tim.ui.component.miuix.hyper.HyperTopBarDropdownMenu
 import com.material3tim.ui.component.miuix.hyper.HyperTopBarIconButton
 import com.material3tim.ui.component.miuix.hyper.HyperTopBarMenuEntry
 import com.material3tim.ui.theme.LocalTopAppBarStyle
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -61,6 +62,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberUpdatedState
@@ -93,6 +95,7 @@ import com.material3tim.data.repository.ChatCustomizationStore
 import com.material3tim.ui.ChatListJumpRequests
 import com.material3tim.ui.navigation3.LocalNavigator
 import com.material3tim.ui.navigation3.Route
+import com.material3tim.ui.screen.search.openTimNativeSearch
 import com.material3tim.ui.component.miuix.SearchBox
 import com.material3tim.ui.component.miuix.SearchPager
 import com.material3tim.ui.theme.LocalEnableBlur
@@ -126,6 +129,16 @@ fun ChatPagerMiuix(
     bottomInnerPadding: Dp,
 ) {
     val navigator = LocalNavigator.current
+    val searchScope = rememberCoroutineScope()
+    // 首页搜索入口：优先拉起 TIM 原生搜索页；失败（独立 App \/ 反射失败）回退自建全局搜索页。
+    val openHomeSearch: () -> Unit = {
+        searchScope.launch {
+            if (!openTimNativeSearch("")) {
+                android.util.Log.i("Material3Tim", "search: home fallback to GlobalSearch")
+                navigator.push(Route.GlobalSearch)
+            }
+        }
+    }
     // 群助手伪会话：点卡片进入群助手二级页，其它会话保持原行为。
     // 点击会话卡片：后台预取最近消息写入预览缓存，聊天页转场第一帧即可渲染（不阻塞导航）。
     // remember(actions)：未读角标/LiveEvents 等父级重组时不重建每行的点击 lambda。
@@ -346,7 +359,7 @@ fun ChatPagerMiuix(
                                             Modifier.pointerInput(Unit) {
                                                 // 点顶部胶囊搜索框：进入全局搜索页（消息/联系人/群聊）。
                                                 detectTapGestures {
-                                                    navigator.push(Route.GlobalSearch)
+                                                    openHomeSearch()
                                                 }
                                             }
                                         } else {
@@ -533,7 +546,7 @@ fun ChatPagerMiuix(
                                         .fillMaxWidth()
                                         .pointerInput(Unit) {
                                             detectTapGestures {
-                                                navigator.push(Route.GlobalSearch)
+                                                openHomeSearch()
                                             }
                                         },
                                 ) {

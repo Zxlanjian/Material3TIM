@@ -412,6 +412,9 @@ interface CallSource {
 interface SearchSource {
     /** 阻塞搜索；失败返回 null。必须在 IO 线程调用。 */
     fun searchAll(keyword: String, messageLimit: Int = 50): GlobalSearchResult? = null
+
+    /** 拉起 TIM 原生搜索页（UniteSearchActivity）；宿主可用返回 true，否则 false 由 UI 回退。 */
+    fun openNativeSearch(keyword: String): Boolean = false
 }
 
 /** 收藏表情数据源：用户「添加到表情」收集的单张表情图片。 */

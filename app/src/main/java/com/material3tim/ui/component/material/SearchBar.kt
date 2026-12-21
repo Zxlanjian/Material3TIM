@@ -305,6 +305,8 @@ fun SearchBarInList(
     modifier: Modifier = Modifier,
     defaultContent: @Composable BoxScope.(bottomPadding: Dp, closeSearch: () -> Unit) -> Unit = { _, _ -> },
     searchContent: @Composable BoxScope.(bottomPadding: Dp, closeSearch: () -> Unit) -> Unit = { _, _ -> },
+    // 非空时：点击胶囊不展开内联搜索，而是交给调用方（如拉起 TIM 原生搜索页）。
+    onSearchClick: (() -> Unit)? = null,
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -407,9 +409,21 @@ fun SearchBarInList(
             inputField = inputField,
             colors = SearchBarDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
         )
+        if (onSearchClick != null) {
+            // 覆盖在收起态搜索栏上：点击 -> 调用方处理（如原生搜索），不展开内联搜索。
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                    .padding(top = 8.dp, bottom = 6.dp)
+                    .clickable(interactionSource = interactionSource, indication = null) {
+                        onSearchClick()
+                    },
+            )
+        }
     }
 
-    if (isSearchExpanded) {
+    if (onSearchClick == null && isSearchExpanded) {
         ExpandedFullScreenContainedSearchBar(
             state = searchBarState,
             inputField = inputField,
