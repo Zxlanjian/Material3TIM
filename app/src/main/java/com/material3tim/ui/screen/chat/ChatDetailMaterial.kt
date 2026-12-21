@@ -3776,12 +3776,22 @@ private fun ReplyQuoteMaterial(message: ChatMessage, onClick: () -> Unit = {}) {
 @Composable
 private fun ReplyComposerBarMaterial(target: ChatMessage, onClear: () -> Unit) {
     val colorScheme = MaterialTheme.colorScheme
+    // 跟随被回复消息的气泡配色：启用自定义气泡颜色时，引用条底色/文字同步到该气泡色。
+    val barBubbleColors = rememberBubbleColors(
+        isMe = target.isMe,
+        defaultContainer = if (target.isMe) colorScheme.primary else colorScheme.surfaceContainerHigh,
+        defaultContent = if (target.isMe) colorScheme.onPrimary else colorScheme.onSurface,
+    )
+    val customColor = barBubbleColors.isCustom
+    val barBackground = if (customColor) barBubbleColors.container else colorScheme.surfaceContainerHigh
+    val barAccent = if (customColor) barBubbleColors.content else colorScheme.primary
+    val barBody = if (customColor) barBubbleColors.content.copy(alpha = 0.78f) else colorScheme.onSurfaceVariant
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(colorScheme.surfaceContainerHigh)
+            .background(barBackground)
             .padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -3789,14 +3799,14 @@ private fun ReplyComposerBarMaterial(target: ChatMessage, onClear: () -> Unit) {
             Text(
                 text = "回复 ${target.senderName}",
                 style = MaterialTheme.typography.labelMedium,
-                color = colorScheme.primary,
+                color = barAccent,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = target.content.ifBlank { "[消息]" },
                 style = MaterialTheme.typography.bodySmall,
-                color = colorScheme.onSurfaceVariant,
+                color = barBody,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -3805,7 +3815,7 @@ private fun ReplyComposerBarMaterial(target: ChatMessage, onClear: () -> Unit) {
             Icon(
                 imageVector = Icons.Filled.Close,
                 contentDescription = null,
-                tint = colorScheme.onSurfaceVariant,
+                tint = barBody,
             )
         }
     }

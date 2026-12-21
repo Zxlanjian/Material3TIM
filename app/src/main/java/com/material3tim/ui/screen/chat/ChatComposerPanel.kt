@@ -27,6 +27,8 @@ import androidx.compose.ui.graphics.Shader
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -35,6 +37,9 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import com.material3tim.data.model.ChatMessage
 import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.BlendColorEntry
+import top.yukonga.miuix.kmp.blur.BlurColors
+import top.yukonga.miuix.kmp.blur.BlurDefaults
 import top.yukonga.miuix.kmp.blur.ProgressiveBlur
 import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 
@@ -63,6 +68,40 @@ internal val LocalChatComposerBackdrop = compositionLocalOf<Backdrop?> { null }
  * 默认 false（关闭模糊 / 无 runtime shader / 关闭面板渐进模糊）完全走原路径。
  */
 internal val LocalChatComposerUnifiedGlass = compositionLocalOf { false }
+
+/**
+ * 输入区渐进模糊的官方配方参数：
+ * - 半径对齐 miuix `GlassTopAppBarDefaults.progressiveBlurRadius` / `GlassBottomSheetDefaults.progressiveBlurRadius`（32dp）；
+ * - 渐变对齐 `GlassBottomSheet` 头部渐进模糊（`ProgressiveBlur.Top.copy(curve = 0.25f)` 的镜像，
+ *   本区在屏幕底部，故方向为 [ProgressiveBlur.Bottom]）；
+ * - 着色走 miuix `BlurDefaults.blurColors(blendColors = [surface 0.2])`，在 shader 内把表面色混进模糊结果，
+ *   而不是在模糊层上再叠一层半透明纯色（后者观感像透明蒙层）。
+ */
+internal const val ChatComposerBlurRadius = 32f
+
+internal val ChatComposerProgressiveGradient: ProgressiveBlur =
+    ProgressiveBlur.Bottom.copy(startFraction = 0f, endFraction = 1f, curve = 0.25f)
+
+/** 输入区渐进模糊着色：官方 `BlurDefaults.blurColors` 配方（同 `GlassBottomSheetDefaults`）。 */
+@Composable
+internal fun rememberChatComposerBlurColors(surface: Color): BlurColors =
+    BlurDefaults.blurColors(
+        blendColors = listOf(BlendColorEntry(color = surface.copy(alpha = 0.2f))),
+    )
+
+/** miuix 官方渐进模糊 Modifier（`progressiveTextureBlur`）的输入区统一封装。 */
+internal fun Modifier.chatComposerProgressiveBlur(
+    backdrop: Backdrop,
+    shape: Shape,
+    colors: BlurColors,
+    gradient: ProgressiveBlur = ChatComposerProgressiveGradient,
+): Modifier = progressiveTextureBlur(
+    backdrop = backdrop,
+    shape = shape,
+    blurRadius = ChatComposerBlurRadius,
+    gradient = gradient,
+    colors = colors,
+)
 
 /**
  * 顶栏 `bandBrush`（`GlassTopAppBarDefaults.bandBrush`）的镜像：
@@ -109,7 +148,8 @@ internal fun ChatComposerPanel(
     panelSlotBackground: Color? = null,
     /** 统一玻璃采样源：非 null 时把「面板槽位 + 输入栏」合并成一整块渐进模糊玻璃。 */
     unifiedGlassBackdrop: Backdrop? = null,
-    /** 统一玻璃块底色（默认 bandColor * 0.28）。 */
+    /** 已废弃：着色改由 miuix 官方 BlurColors 混入（保留参数兼容调用方）。 */
+    @Suppress("UNUSED_PARAMETER")
     unifiedGlassTint: Color? = null,
     reply: @Composable (ChatMessage?) -> Unit,
     inputBar: @Composable () -> Unit,
@@ -127,23 +167,19 @@ internal fun ChatComposerPanel(
     var contentHeightPx by remember { mutableIntStateOf(0) }
     // 面板槽位实测高度：随开合动画逐帧变化，驱动输入区层与列表的「键盘位」。
     var panelSlotHeightPx by remember { mutableIntStateOf(0) }
-    // 输入栏单独实测高度（不含引用条/待发送图片）：统一玻璃块的顶边 = 输入栏顶边。
-    var inputBarHeightPx by remember { mutableIntStateOf(0) }
     val unifiedBackdrop = unifiedGlassBackdrop
     val unified = unifiedBackdrop != null
     val unifiedShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     // 压暗带高度 = 内容 + overhang + nav：底部在输入栏下方**再延伸 nav**，
     // 手势条区域由渐变本体贴合覆盖（原始设计），不靠垫片补平色。
-    // 统一玻璃块模式：整块已覆盖输入栏 + 占位区，压暗带只保留 36dp overhang 贴在块顶上方，
-    // 避免 0.90 压暗从半透明玻璃底下透出来。
-    val bandHeight = if (unified) {
-        ChatComposerScrimOverhang
-    } else {
-        with(density) {
-            (if (contentHeightPx > 0) contentHeightPx.toDp() else 0.dp) + ChatComposerScrimOverhang
-        } + navBottom
-    }
+    // 统一玻璃块模式：整块已覆盖「待发送图片 + 回复条 + 输入栏 + 占位区」，压暗带并入统一块
+    // （同一块内 drawWithContent 画 band，底部 0.90 → 顶部渐隐），不再单独画 36dp 条带——
+    // 否则条带与玻璃块顶缘会形成横向亮带/分层。
+    val bandHeight = with(density) {
+        (if (contentHeightPx > 0) contentHeightPx.toDp() else 0.dp) + ChatComposerScrimOverhang
+    } + navBottom
     val bandBrush = remember(bandColor) { ChatComposerBandBrush(bandColor) }
+    val unifiedBlurColors = rememberChatComposerBlurColors(bandColor)
     // 「键盘位」占位高度：键盘 insets（面板期间=快照）/ 面板实测高 / 安全区，取最大——唯一的位置真源。
     // 预见性返回进行中：面板槽高已随手势收缩，占位只认它（冻结快照是给面板↔键盘
     // 互换用的；手势在把面板送走，键盘不在场）。
@@ -154,30 +190,30 @@ internal fun ChatComposerPanel(
 
     Box(modifier = modifier) {
         // ── 压暗带（最先画，纯背景）：底部 = 占位 - nav，向下延伸盖住手势条区域 ──
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.BottomCenter)
-                .offset {
-                    if (unified) {
-                        IntOffset(0, -(occupantPx() + inputBarHeightPx))
-                    } else {
-                        IntOffset(0, -(occupantPx() - navBottomPx))
-                    }
-                }
-                .height(bandHeight)
-                .background(bandBrush),
-        )
-        // ── 统一渐进模糊块：面板槽位 + 输入栏合并成一整块，顶部 24dp 圆角、底部直角 ──
+        // 统一玻璃块模式下压暗带已并入统一块（避免条带与块顶缘分层），不再单独绘制。
+        if (!unified) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .offset { IntOffset(0, -(occupantPx() - navBottomPx)) }
+                    .height(bandHeight)
+                    .background(bandBrush),
+            )
+        }
+        // ── 统一渐进模糊块：面板槽位 + 输入栏（含回复条/待发送图片）合并成一整块，
+        // 顶部 24dp 圆角、底部直角。模糊与 band 压暗在同一块内完成：
+        // miuix 官方 progressiveTextureBlur（BlurColors 混入 surface）→ 块内先画 band 再画内容，
+        // 底部 0.90 表面色向上 smoothstep 渐隐，与顶栏 band 互为镜像、无横向断层。 ──
         if (unified) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
-                    // 高度 = 占位（ime/面板/安全区）+ 输入栏：在 layout 阶段读取状态，
+                    // 高度 = 占位（ime/面板/安全区）+ 内容（回复条 + 输入栏）：在 layout 阶段读取状态，
                     // IME 拖动/面板动画逐帧变化时只重测不重组。
                     .layout { measurable, constraints ->
-                        val target = (occupantPx() + inputBarHeightPx)
+                        val target = (occupantPx() + contentHeightPx)
                             .coerceIn(0, constraints.maxHeight)
                         val placeable = measurable.measure(
                             constraints.copy(minHeight = target, maxHeight = target),
@@ -185,13 +221,15 @@ internal fun ChatComposerPanel(
                         layout(placeable.width, target) { placeable.place(0, 0) }
                     }
                     .clip(unifiedShape)
-                    .progressiveTextureBlur(
+                    .chatComposerProgressiveBlur(
                         backdrop = unifiedBackdrop,
                         shape = unifiedShape,
-                        blurRadius = 25f,
-                        gradient = ProgressiveBlur.Bottom,
+                        colors = unifiedBlurColors,
                     )
-                    .background(unifiedGlassTint ?: bandColor.copy(alpha = 0.28f)),
+                    .drawWithContent {
+                        drawRect(brush = bandBrush)
+                        drawContent()
+                    },
             )
         }
         // ── 底部占位层：面板槽位（带压暗垫底），贴屏幕底 ──。
@@ -265,12 +303,7 @@ internal fun ChatComposerPanel(
                 pendingImages()
                 // 回复条槽位始终被调用（可空 target）：AnimatedReplyBar 靠收 null 播放退出动画。
                 reply(replyTarget)
-                // 单独测量输入栏高度（不含引用条/待发送图片）：统一玻璃块顶边对齐输入栏顶边。
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onSizeChanged { inputBarHeightPx = it.height },
-                ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
                     CompositionLocalProvider(LocalChatComposerUnifiedGlass provides unified) {
                         inputBar()
                     }

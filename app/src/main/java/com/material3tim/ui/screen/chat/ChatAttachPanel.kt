@@ -81,9 +81,7 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.TabRowDefaults
-import top.yukonga.miuix.kmp.blur.ProgressiveBlur
 import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.basic.TabRowWithContour
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
@@ -176,6 +174,7 @@ internal fun ChatAttachPanelMaterial(
     // 统一渐进模糊：面板已并入输入栏的统一玻璃块，自身不再画模糊/底色/顶部圆角与顶缝。
     val unifiedGlass = LocalChatComposerUnifiedGlass.current
     val blurBackdrop = if (custom.panelProgressiveBlur) LocalChatComposerBackdrop.current else null
+    val blurColors = rememberChatComposerBlurColors(colorScheme.surfaceContainerLow)
     val panelShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     // 相机单击：弹出「拍照 / 录像」气泡菜单（锚点=点击位置），不直接拉起相机。
     var cameraMenuVisible by remember { mutableStateOf(false) }
@@ -194,17 +193,14 @@ internal fun ChatAttachPanelMaterial(
                         .clip(panelShape)
                         .then(
                             if (blurBackdrop != null) {
-                                Modifier.progressiveTextureBlur(
+                                Modifier.chatComposerProgressiveBlur(
                                     backdrop = blurBackdrop,
                                     shape = panelShape,
-                                    blurRadius = 25f,
-                                    gradient = ProgressiveBlur.Bottom,
+                                    colors = blurColors,
                                 )
-                            } else Modifier
-                        )
-                        .background(
-                            if (blurBackdrop != null) colorScheme.surfaceContainerLow.copy(alpha = 0.30f)
-                            else colorScheme.surfaceContainerLow
+                            } else {
+                                Modifier.background(colorScheme.surfaceContainerLow)
+                            }
                         )
                 }
             ),
@@ -376,6 +372,7 @@ internal fun ChatAttachPanelMiuix(
         LocalChatComposerBackdrop.current
     } else null
     val panelBackdrop = panelBlurBackdrop
+    val blurColors = rememberChatComposerBlurColors(colorScheme.surface)
     val attachPanelShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
 
     Column(
@@ -392,17 +389,14 @@ internal fun ChatAttachPanelMiuix(
                         .clip(attachPanelShape)
                         .then(
                             if (panelBlurBackdrop != null) {
-                                Modifier.progressiveTextureBlur(
+                                Modifier.chatComposerProgressiveBlur(
                                     backdrop = panelBlurBackdrop,
                                     shape = attachPanelShape,
-                                    blurRadius = 25f,
-                                    gradient = ProgressiveBlur.Bottom,
+                                    colors = blurColors,
                                 )
-                            } else Modifier
-                        )
-                        .background(
-                            if (panelBlurBackdrop != null) colorScheme.surface.copy(alpha = 0.28f)
-                            else androidx.compose.ui.graphics.Color.Transparent
+                            } else {
+                                Modifier.background(androidx.compose.ui.graphics.Color.Transparent)
+                            }
                         )
                 }
             )
