@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.ui.res.stringResource
@@ -25,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.material3tim.R
+import com.material3tim.data.repository.LiveProfile
 import com.material3tim.data.source.AppDataSources
 import com.material3tim.ui.component.miuix.glass.LocalPageBackdrop
 import com.material3tim.ui.component.miuix.glass.rememberPageBackdrop
@@ -40,6 +43,9 @@ internal fun ChannelsMiuix(
     bottomPadding: Dp = 0.dp,
 ) {
     val controller = remember { ChannelWebController() }
+    // 订阅 StateFlow，换账号更新 LiveProfile 后顶栏账号名自动刷新。
+    val liveProfile by LiveProfile.flow.collectAsStateWithLifecycle()
+    val accountName = liveProfile?.name.orEmpty().trim()
     val onBackAction: () -> Unit = {
         if (controller.canGoBack) controller.goBack() else onBack?.invoke()
     }
@@ -50,6 +56,11 @@ internal fun ChannelsMiuix(
             topBar = {
                 HyperTopAppBar(
                     title = stringResource(R.string.profile_channels),
+                    subtitle = if (accountName.isNotEmpty()) {
+                        stringResource(R.string.custom_channel_account, accountName)
+                    } else {
+                        ""
+                    },
                     isContentScrolled = false,
                     backdrop = backdrop,
                     scrollBehavior = scrollBehavior,
