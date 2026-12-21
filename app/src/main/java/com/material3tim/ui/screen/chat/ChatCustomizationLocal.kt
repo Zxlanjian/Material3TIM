@@ -9,7 +9,9 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import com.material3tim.data.repository.ChatCustomizationState
 
 /** 聊天页子树共享的自定义配置（由 ChatDetailScreen 顶层注入；默认值即未开启任何自定义）。 */
@@ -79,3 +81,43 @@ internal fun customMessageFontWeight(): FontWeight? {
     val custom = LocalChatCustomization.current
     return if (custom.messageTextStyleEnabled && custom.messageTextBold) FontWeight.Bold else null
 }
+
+/** 合并转发消息卡片尺寸参数（由「转发卡片大小」缩放得到，带上下限避免溢出屏幕）。 */
+@Immutable
+internal data class ForwardCardMetrics(
+    val scale: Float,
+    val maxWidthDp: Float,
+    val horizontalPaddingDp: Float,
+    val verticalPaddingDp: Float,
+    val lineSpacingDp: Float,
+    val footerSpacingDp: Float,
+    val titleSp: Float,
+    val summarySp: Float,
+    val footerSp: Float,
+    val previewLines: Int,
+)
+
+/** 读取当前「转发卡片大小」并派生卡片宽高/内边距/字号/预览行数；默认 1 倍保持原尺寸。 */
+@Composable
+internal fun rememberForwardCardMetrics(): ForwardCardMetrics {
+    val custom = LocalChatCustomization.current
+    val scale = custom.forwardCardScale.coerceIn(0.7f, 1.4f)
+    return ForwardCardMetrics(
+        scale = scale,
+        maxWidthDp = (252f * scale).coerceIn(176f, 320f),
+        horizontalPaddingDp = 12f * scale,
+        verticalPaddingDp = 10f * scale,
+        lineSpacingDp = 2f * scale,
+        footerSpacingDp = 7f * scale,
+        titleSp = 14f * scale,
+        summarySp = 12f * scale,
+        footerSp = 11f * scale,
+        previewLines = (4f * scale).roundToInt().coerceIn(2, 6),
+    )
+}
+
+/** 按比例缩放 TextStyle 的字号与行高（未指定时保持原样）。 */
+internal fun TextStyle.scaledBy(scale: Float): TextStyle = copy(
+    fontSize = if (fontSize.isSpecified) fontSize * scale else fontSize,
+    lineHeight = if (lineHeight.isSpecified) lineHeight * scale else lineHeight,
+)
