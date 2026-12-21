@@ -288,6 +288,22 @@
     <string name="contact_tim_id">TIM 号：%s</string>
     <string name="contact_dataline_session">设备会话</string>
     <string name="contact_signature_empty">这个人很懒，什么都没有留下</string>
+    <!-- 群成员资料页 -->
+    <string name="contact_signature_placeholder_group">暂未添加个性签名</string>
+    <string name="contact_nickname">昵称</string>
+    <string name="contact_account">账号</string>
+    <string name="contact_join_time">入群时间</string>
+    <string name="contact_last_speak">最近发言</string>
+    <string name="contact_join_time_format">%1$d年%2$02d月%3$02d日</string>
+    <string name="contact_last_speak_minutes_ago">最近发言于%1$d分钟前</string>
+    <string name="contact_last_speak_today">最近发言于今天 %1$s</string>
+    <string name="contact_last_speak_yesterday">最近发言于昨天 %1$s</string>
+    <string name="contact_last_speak_date">最近发言于%1$d月%2$d日 %3$s</string>
+    <string name="contact_birthday">生日</string>
+    <string name="contact_location">所在地</string>
+    <string name="contact_space">空间</string>
+    <string name="contact_space_of">%1$s的空间</string>
+    <string name="contact_space_open_failed">无法打开空间</string>
 
     <!-- ========== 编辑资料 ========== -->
     <string name="edit_profile">编辑资料</string>

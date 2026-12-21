@@ -1,6 +1,7 @@
 package com.material3tim.ui.screen.contacts
 
 import android.widget.Toast
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -24,9 +26,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Cake
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreHoriz
@@ -35,6 +39,7 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Wc
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ContainedLoadingIndicator
@@ -42,6 +47,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
@@ -84,6 +90,7 @@ import com.material3tim.ui.component.material.SegmentedListItem
 import com.material3tim.ui.component.material.TonalCard
 import com.material3tim.ui.component.material.TopBarBackButton
 import com.material3tim.ui.component.material.expressiveTopAppBarColors
+import com.material3tim.ui.util.ExternalLink
 import com.material3tim.ui.screen.chat.GroupMemberRole
 import com.material3tim.ui.screen.chat.MemberActionsSheetMaterial
 import com.material3tim.ui.screen.chat.MemberInputDialogMaterial
@@ -139,6 +146,7 @@ internal fun ContactDetailMaterial(
         canOperateMember(manageRole, manageTarget)
     val comingSoon = stringResource(R.string.feature_coming_soon)
     val notSet = stringResource(R.string.contact_not_set)
+    val spaceOpenFailed = stringResource(R.string.contact_space_open_failed)
     // 真实资料字段：性别 1=男 2=女，其他视为未设置；年龄 0 视为未设置。
     val genderText = when (detail.gender) {
         1 -> stringResource(R.string.gender_male)
@@ -193,6 +201,15 @@ internal fun ContactDetailMaterial(
                 scrollBehavior = scrollBehavior,
             )
         },
+        bottomBar = {
+            if (isGroupMemberProfile && !isSelfProfile) {
+                ContactDetailGroupActionsMaterial(
+                    isFriend = isFriend,
+                    onAddFriend = onAddFriend,
+                    onSendMessage = onSendMessage,
+                )
+            }
+        },
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier
@@ -241,13 +258,48 @@ internal fun ContactDetailMaterial(
                     }
                 }
             }
-            if (!isSelfProfile && !isProfileLoading && !isProfileLoadFailed) item(key = "actions") {
+            if (!isSelfProfile && !isGroupMemberProfile && !isProfileLoading && !isProfileLoadFailed) item(key = "actions") {
                 ContactDetailActionsMaterial(
                     isFriend = isFriend,
                     onSendMessage = onSendMessage,
                     onCall = showComingSoon,
                     onAddFriend = onAddFriend,
                 )
+            }
+            if (isGroupMemberProfile && !isSelfProfile && !isProfileLoading && !isProfileLoadFailed) {
+                item(key = "group_member_info") {
+                    val nickname = detail.remark.ifBlank { detail.contact.name }
+                    SegmentedColumn {
+                        item {
+                            ContactInfoRowMaterial(
+                                icon = Icons.Filled.Person,
+                                label = stringResource(R.string.contact_nickname),
+                                value = infoValue(nickname),
+                            )
+                        }
+                        item {
+                            ContactInfoRowMaterial(
+                                icon = Icons.Filled.Badge,
+                                label = stringResource(R.string.contact_account),
+                                value = infoValue(groupAccountText(detail.timId)),
+                            )
+                        }
+                        item {
+                            ContactInfoRowMaterial(
+                                icon = Icons.Filled.Groups,
+                                label = stringResource(R.string.contact_join_time),
+                                value = infoValue(groupJoinTimeText(detail.joinTime)),
+                            )
+                        }
+                        item {
+                            ContactInfoRowMaterial(
+                                icon = Icons.Filled.Chat,
+                                label = stringResource(R.string.contact_last_speak),
+                                value = infoValue(groupLastSpeakText(detail.lastSpeakTime)),
+                            )
+                        }
+                    }
+                }
             }
             if (showRemarkEntry && !isSelfProfile && !isProfileLoading && !isProfileLoadFailed) {
                 item(key = "remark_action") {
@@ -275,6 +327,65 @@ internal fun ContactDetailMaterial(
                 }
             }
             item(key = "info") {
+                if (isGroupMemberProfile) {
+                    SegmentedColumn(
+                        content = listOf(
+                            {
+                                ContactInfoRowMaterial(
+                                    icon = Icons.Filled.Wc,
+                                    label = stringResource(R.string.contact_gender),
+                                    value = infoValue(genderText),
+                                )
+                            },
+                            {
+                                ContactInfoRowMaterial(
+                                    icon = Icons.Filled.Cake,
+                                    label = stringResource(R.string.contact_birthday),
+                                    value = infoValue(detail.birthday),
+                                )
+                            },
+                            {
+                                ContactInfoRowMaterial(
+                                    icon = Icons.Filled.Place,
+                                    label = stringResource(R.string.contact_location),
+                                    value = infoValue(detail.region),
+                                )
+                            },
+                            {
+                                val nickname = detail.remark.ifBlank { detail.contact.name }
+                                val hasQzone = detail.qzone.isNotBlank()
+                                ContactInfoRowMaterial(
+                                    icon = Icons.Filled.Star,
+                                    label = stringResource(R.string.contact_space),
+                                    value = if (hasQzone) {
+                                        stringResource(R.string.contact_space_of, nickname)
+                                    } else {
+                                        infoValue("")
+                                    },
+                                    onClick = if (hasQzone) {
+                                        {
+                                            runCatching {
+                                                ExternalLink.open(
+                                                    context,
+                                                    "https://user.qzone.qq.com/${detail.qzone}",
+                                                )
+                                            }.onFailure {
+                                                Toast.makeText(
+                                                    context,
+                                                    spaceOpenFailed,
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            }
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    showArrow = hasQzone,
+                                )
+                            },
+                        )
+                    )
+                } else {
                 SegmentedColumn(
                     content = listOf(
                         {
@@ -336,8 +447,9 @@ internal fun ContactDetailMaterial(
                         },
                     )
                 )
+                }
             }
-            item(key = "tags") {
+            if (!isGroupMemberProfile) item(key = "tags") {
                 TonalCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier
@@ -617,7 +729,15 @@ private fun ContactDetailHeaderMaterial(
                     dataLineKind != 0 -> DataLine.DESCRIPTION
                     loading -> loadingText
                     loadFailed && contact.signature.isBlank() -> failedText
-                    else -> contact.signature.ifBlank { stringResource(R.string.contact_not_set) }
+                    else -> contact.signature.ifBlank {
+                        stringResource(
+                            if (isGroupMemberProfile) {
+                                R.string.contact_signature_placeholder_group
+                            } else {
+                                R.string.contact_not_set
+                            },
+                        )
+                    }
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -688,6 +808,44 @@ private fun ContactDetailActionsMaterial(
     }
 }
 
+/** 群成员资料页底部操作栏：非好友显示「加好友 + 发消息」，已是好友只显示「发消息」。 */
+@Composable
+private fun ContactDetailGroupActionsMaterial(
+    isFriend: Boolean,
+    onAddFriend: () -> Unit,
+    onSendMessage: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (!isFriend) {
+            OutlinedButton(
+                onClick = onAddFriend,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    text = stringResource(R.string.contact_add_friend),
+                    maxLines = 1,
+                )
+            }
+        }
+        Button(
+            onClick = onSendMessage,
+            modifier = Modifier.weight(1f),
+        ) {
+            Text(
+                text = stringResource(R.string.contact_send_message),
+                maxLines = 1,
+            )
+        }
+    }
+}
+
 /** 群成员管理：移出群聊确认弹窗（复用 ChatMembers 的 groupManageSource 调用与 Toast 逻辑）。 */
 @Composable
 private fun GroupMemberKickDialogMaterial(
@@ -734,8 +892,11 @@ private fun ContactInfoRowMaterial(
     icon: ImageVector,
     label: String,
     value: String,
+    onClick: (() -> Unit)? = null,
+    showArrow: Boolean = false,
 ) {
     SegmentedListItem(
+        onClick = onClick,
         leadingContent = {
             Icon(
                 imageVector = icon,
@@ -746,14 +907,24 @@ private fun ContactInfoRowMaterial(
         },
         headlineContent = { Text(text = label) },
         trailingContent = {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 190.dp),
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 190.dp),
+                )
+                if (showArrow) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
         },
     )
 }
