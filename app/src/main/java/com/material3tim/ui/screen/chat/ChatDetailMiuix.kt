@@ -1125,6 +1125,9 @@ internal fun ChatDetailMiuix(
             panelSlotBackground = if (enableBlur && chatCustom.panelProgressiveBlur) {
                 androidx.compose.ui.graphics.Color.Transparent
             } else null,
+            // 统一渐进模糊：输入栏与面板合并成一整块玻璃，面板自身不再绘制模糊/底色/圆角。
+            unifiedGlassBackdrop = if (enableBlur && chatCustom.panelProgressiveBlur) composerBackdrop else null,
+            unifiedGlassTint = MiuixTheme.colorScheme.surface.copy(alpha = 0.28f),
                         bandColor = MiuixTheme.colorScheme.surface,
                         reply = { target ->
                             AnimatedReplyBar(target = target) { t ->
@@ -2876,7 +2879,9 @@ private fun ChatInputBarMiuix(
     // 玻璃输入框/按钮是输入区默认形态（不随设置里的顶栏风格开关变化）：
     // 有消息列表采样源就是玻璃；关闭模糊/无 runtime shader 时组件自动回退纯色填充。
     val glassBackdrop = LocalChatComposerBackdrop.current
-    val glassMode = glassBackdrop != null
+    // 统一渐进模糊模式下输入栏已坐在统一玻璃块里，按钮与胶囊不再各自叠玻璃。
+    val unifiedGlass = LocalChatComposerUnifiedGlass.current
+    val glassMode = glassBackdrop != null && !unifiedGlass
     val hideVoice = LocalChatCustomization.current.hideVoiceButton
     val buttonMaterial = GlassTopAppBarDefaults.buttonMaterial()
     val buttonStroke = GlassTopAppBarDefaults.buttonStroke()
@@ -2965,7 +2970,10 @@ private fun ChatInputBarMiuix(
                     } else {
                         Modifier
                             .clip(RoundedCornerShape(22.dp))
-                            .background(colorScheme.surfaceContainerHigh)
+                            .background(
+                                if (unifiedGlass) colorScheme.surface.copy(alpha = 0.35f)
+                                else colorScheme.surfaceContainerHigh,
+                            )
                     },
                 )
                 .padding(start = 14.dp, end = 2.dp),

@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -32,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import com.material3tim.data.model.ChatMessage
 import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.ProgressiveBlur
+import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 
 /**
  * 输入栏上方额外向上延伸的压暗带高度。
@@ -51,6 +55,13 @@ internal const val ChatComposerBandMaxAlpha = 0.90f
  * 为 null（关闭模糊 / 无 runtime shader）时输入框/按钮回退纯色填充。
  */
 internal val LocalChatComposerBackdrop = compositionLocalOf<Backdrop?> { null }
+
+/**
+ * 统一渐进模糊块状态：true 时输入栏与面板被 [ChatComposerPanel] 合并到同一块玻璃里，
+ * 面板自身不再绘制模糊/底色/顶部圆角，输入栏内的玻璃按钮与胶囊改走轻量纯色。
+ * 默认 false（关闭模糊 / 无 runtime shader / 关闭面板渐进模糊）完全走原路径。
+ */
+internal val LocalChatComposerUnifiedGlass = compositionLocalOf { false }
 
 /**
  * 顶栏 `bandBrush`（`GlassTopAppBarDefaults.bandBrush`）的镜像：
@@ -95,6 +106,10 @@ internal fun ChatComposerPanel(
     imeInsetPx: () -> Int,
     /** 面板槽位垫底色（null=沿用 bandColor*0.90；面板启用渐进模糊时传透明，避免把模糊盖成纯色）。 */
     panelSlotBackground: Color? = null,
+    /** 统一玻璃采样源：非 null 时把「面板槽位 + 输入栏」合并成一整块渐进模糊玻璃。 */
+    unifiedGlassBackdrop: Backdrop? = null,
+    /** 统一玻璃块底色（默认 bandColor * 0.28）。 */
+    unifiedGlassTint: Color? = null,
     reply: @Composable (ChatMessage?) -> Unit,
     inputBar: @Composable () -> Unit,
     panel: @Composable () -> Unit,
@@ -111,11 +126,22 @@ internal fun ChatComposerPanel(
     var contentHeightPx by remember { mutableIntStateOf(0) }
     // 面板槽位实测高度：随开合动画逐帧变化，驱动输入区层与列表的「键盘位」。
     var panelSlotHeightPx by remember { mutableIntStateOf(0) }
+    // 输入栏单独实测高度（不含引用条/待发送图片）：统一玻璃块的顶边 = 输入栏顶边。
+    var inputBarHeightPx by remember { mutableIntStateOf(0) }
+    val unifiedBackdrop = unifiedGlassBackdrop
+    val unified = unifiedBackdrop != null
+    val unifiedShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     // 压暗带高度 = 内容 + overhang + nav：底部在输入栏下方**再延伸 nav**，
     // 手势条区域由渐变本体贴合覆盖（原始设计），不靠垫片补平色。
-    val bandHeight = with(density) {
-        (if (contentHeightPx > 0) contentHeightPx.toDp() else 0.dp) + ChatComposerScrimOverhang
-    } + navBottom
+    // 统一玻璃块模式：整块已覆盖输入栏 + 占位区，压暗带只保留 36dp overhang 贴在块顶上方，
+    // 避免 0.90 压暗从半透明玻璃底下透出来。
+    val bandHeight = if (unified) {
+        ChatComposerScrimOverhang
+    } else {
+        with(density) {
+            (if (contentHeightPx > 0) contentHeightPx.toDp() else 0.dp) + ChatComposerScrimOverhang
+        } + navBottom
+    }
     val bandBrush = remember(bandColor) { ChatComposerBandBrush(bandColor) }
     // 「键盘位」占位高度：键盘 insets（面板期间=快照）/ 面板实测高 / 安全区，取最大——唯一的位置真源。
     // 预见性返回进行中：面板槽高已随手势收缩，占位只认它（冻结快照是给面板↔键盘
@@ -131,10 +157,42 @@ internal fun ChatComposerPanel(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
-                .offset { IntOffset(0, -(occupantPx() - navBottomPx)) }
+                .offset {
+                    if (unified) {
+                        IntOffset(0, -(occupantPx() + inputBarHeightPx))
+                    } else {
+                        IntOffset(0, -(occupantPx() - navBottomPx))
+                    }
+                }
                 .height(bandHeight)
                 .background(bandBrush),
         )
+        // ── 统一渐进模糊块：面板槽位 + 输入栏合并成一整块，顶部 24dp 圆角、底部直角 ──
+        if (unified) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    // 高度 = 占位（ime/面板/安全区）+ 输入栏：在 layout 阶段读取状态，
+                    // IME 拖动/面板动画逐帧变化时只重测不重组。
+                    .layout { measurable, constraints ->
+                        val target = (occupantPx() + inputBarHeightPx)
+                            .coerceIn(0, constraints.maxHeight)
+                        val placeable = measurable.measure(
+                            constraints.copy(minHeight = target, maxHeight = target),
+                        )
+                        layout(placeable.width, target) { placeable.place(0, 0) }
+                    }
+                    .clip(unifiedShape)
+                    .progressiveTextureBlur(
+                        backdrop = unifiedBackdrop,
+                        shape = unifiedShape,
+                        blurRadius = 25f,
+                        gradient = ProgressiveBlur.Bottom,
+                    )
+                    .background(unifiedGlassTint ?: bandColor.copy(alpha = 0.28f)),
+            )
+        }
         // ── 底部占位层：面板槽位（带压暗垫底），贴屏幕底 ──。
         // 预见性返回用 layout 驱动槽高（复用「键盘位」机制）：内容按自然高度测量，
         // 槽高 = 全高 × (1-进度)、内容贴底放置，顶部先被裁掉 = 面板像键盘一样向下滑出；
@@ -172,9 +230,17 @@ internal fun ChatComposerPanel(
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .background(panelSlotBackground ?: bandColor.copy(alpha = ChatComposerBandMaxAlpha)),
+                        .background(
+                            if (unified) {
+                                Color.Transparent
+                            } else {
+                                panelSlotBackground ?: bandColor.copy(alpha = ChatComposerBandMaxAlpha)
+                            },
+                        ),
                 )
-                panel()
+                CompositionLocalProvider(LocalChatComposerUnifiedGlass provides unified) {
+                    panel()
+                }
             }
         }
         // ── 输入区层：底部 = max(ime, 面板高, 安全区)；面板收起/返回手势时由 occupant 直接带动 ──
@@ -198,7 +264,16 @@ internal fun ChatComposerPanel(
                 pendingImages()
                 // 回复条槽位始终被调用（可空 target）：AnimatedReplyBar 靠收 null 播放退出动画。
                 reply(replyTarget)
-                inputBar()
+                // 单独测量输入栏高度（不含引用条/待发送图片）：统一玻璃块顶边对齐输入栏顶边。
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onSizeChanged { inputBarHeightPx = it.height },
+                ) {
+                    CompositionLocalProvider(LocalChatComposerUnifiedGlass provides unified) {
+                        inputBar()
+                    }
+                }
             }
         }
     }
