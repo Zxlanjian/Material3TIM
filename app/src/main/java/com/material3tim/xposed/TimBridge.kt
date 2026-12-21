@@ -13648,7 +13648,7 @@ internal object TimBridge {
                 "com.tencent.qqnt.kernel.nativeinterface.IGroupMemberListCallback",
                 6_000L,
             ) { proxy -> method.invoke(service, groupCode, false, proxy) }
-            val listResult = args.getOrNull(2) ?: return null
+            val listResult = args?.getOrNull(2) ?: return null
             @Suppress("UNCHECKED_CAST")
             val infos = invokeGetter(listResult, "getInfos") as? Map<*, *> ?: return null
             val info = (if (uid.isNotBlank()) infos[uid] else null)

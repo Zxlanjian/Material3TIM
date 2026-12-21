@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.unit.dp
 
 /** 定位/恢复提醒：高亮脉冲总时长（毫秒），与 ChatDetailScreen 的自动清除时间对齐。 */
@@ -71,11 +72,12 @@ internal fun Modifier.chatLocateHighlight(
             layoutDirection,
             this,
         )
-        drawOutline(
-            outline = strokeOutline,
-            color = color.copy(alpha = 0.78f * alpha),
-            style = Stroke(width = strokeWidth),
-            topLeft = Offset(inset, inset),
-        )
+        translate(left = inset, top = inset) {
+            drawOutline(
+                outline = strokeOutline,
+                color = color.copy(alpha = 0.78f * alpha),
+                style = Stroke(width = strokeWidth),
+            )
+        }
     }
 }
