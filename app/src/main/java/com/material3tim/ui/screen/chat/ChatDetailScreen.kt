@@ -2229,13 +2229,7 @@ private fun ChatDetailContent(
                 ?: recalledOriginals.keys.lastOrNull()
             val target = targetId?.let { recalledOriginals[it] }
             val index = target?.let { t -> messages.indexOfFirst { it.id == t.id } } ?: -1
-            if (target == null || index < 0) {
-                android.widget.Toast.makeText(
-                    context,
-                    context.getString(R.string.custom_recalled_origin_missing),
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
-            } else {
+            if (target != null && index >= 0) {
                 scope.launch {
                     chatListLazyState.animateScrollToItem(index)
                     // 滚到位后再起脉冲，避免动画在滚动途中消耗掉。
