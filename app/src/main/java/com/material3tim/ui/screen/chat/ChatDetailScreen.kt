@@ -33,6 +33,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,6 +69,7 @@ import com.material3tim.data.model.SystemFaceItem
 import com.material3tim.data.model.ChatMessageType
 import com.material3tim.data.model.ChatPartKind
 import com.material3tim.data.repository.ChatRepository
+import com.material3tim.data.repository.ChatCustomizationStore
 import com.material3tim.data.repository.LiveChats
 import com.material3tim.data.repository.SettingsRepositoryImpl
 import com.material3tim.data.repository.MessageRepository
@@ -717,6 +719,7 @@ private fun ChatDetailContent(
     }
     val plusOneUnavailableLabel = stringResource(R.string.chat_plus_one_unavailable)
     val plusOneFailedLabel = stringResource(R.string.chat_plus_one_failed)
+    val chatCustomization by ChatCustomizationStore.state.collectAsState()
     val showToast: (String) -> Unit = { text ->
         android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
     }
@@ -2106,6 +2109,7 @@ private fun ChatDetailContent(
         CompositionLocalProvider(
             LocalChatListScrollState provides chatListScrollState,
             LocalChatDataLineKind provides chat.dataLineKind,
+            LocalChatCustomization provides chatCustomization,
             com.material3tim.ui.component.markdown.LocalMarkdownInlineCmd provides onInlineCmd,
         ) {
         when (LocalUiMode.current) {

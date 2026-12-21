@@ -108,11 +108,15 @@ internal fun groupChatMessages(messages: List<ChatMessage>): List<GroupedChatMes
  *   - 自己发送（右对齐、头像在右）：topEnd / bottomEnd 视分组位置收小；
  *   - 对方发送（左对齐、头像在左）：topStart / bottomStart 视分组位置收小。
  */
-internal fun chatBubbleShape(position: ChatBubblePosition, isMe: Boolean): RoundedCornerShape {
+internal fun chatBubbleShape(
+    position: ChatBubblePosition,
+    isMe: Boolean,
+    largeCorner: Dp = ChatBubbleCornerLarge,
+): RoundedCornerShape {
     if (position == ChatBubblePosition.Single) {
-        return RoundedCornerShape(ChatBubbleCornerLarge)
+        return RoundedCornerShape(largeCorner)
     }
-    val large = ChatBubbleCornerLarge
+    val large = largeCorner
     val small = ChatBubbleCornerSmall
     val topJunction = position == ChatBubblePosition.Middle || position == ChatBubblePosition.Last
     val bottomJunction = position == ChatBubblePosition.First || position == ChatBubblePosition.Middle
@@ -141,6 +145,27 @@ internal val ChatBubbleCornerLarge = 24.dp
  */
 internal val ChatMiuixBubbleShape: RoundedCornerShape = RoundedCornerShape(ChatBubbleCornerLarge)
 internal val ChatBubbleCornerSmall = 6.dp
+
+/** 当前自定义气泡大圆角（关闭自定义时回退 24dp）；供两套 UI 的气泡 shape 统一取值。 */
+@androidx.compose.runtime.Composable
+internal fun rememberChatBubbleLargeCorner(): Dp {
+    val custom = LocalChatCustomization.current
+    return if (custom.bubbleCornerEnabled) {
+        custom.bubbleCornerDp.coerceIn(0f, 32f).dp
+    } else {
+        ChatBubbleCornerLarge
+    }
+}
+
+/** M3E 气泡形状（应用自定义圆角）。 */
+@androidx.compose.runtime.Composable
+internal fun chatBubbleShapeFor(position: ChatBubblePosition, isMe: Boolean): RoundedCornerShape =
+    chatBubbleShape(position, isMe, rememberChatBubbleLargeCorner())
+
+/** Miuix 气泡形状（胶囊圆角，应用自定义圆角）。 */
+@androidx.compose.runtime.Composable
+internal fun chatMiuixBubbleShapeFor(): RoundedCornerShape =
+    RoundedCornerShape(rememberChatBubbleLargeCorner())
 
 /** 解析 "HH:mm" 为当天的分钟数；解析失败返回 null（此时不在时间维度上拆组）。 */
 internal fun parseChatTimeMinutes(timeLabel: String): Int? {

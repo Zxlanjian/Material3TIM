@@ -269,3 +269,171 @@ fun SearchAppBar(
         }
     )
 }
+
+/** 仅有标题栏的 M3E 顶栏（搜索栏移入列表后使用，与 [SearchAppBar] 的 alwaysCollapsed 顶栏同款）。 */
+@Composable
+fun SearchTopBarOnly(
+    title: @Composable () -> Unit,
+    navigationIcon: @Composable (() -> Unit)? = null,
+    actions: @Composable (() -> Unit)? = null,
+) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+        TopAppBar(
+            title = {
+                Box(modifier = Modifier.padding(start = 8.dp)) {
+                    title()
+                }
+            },
+            colors = expressiveTopAppBarColors(),
+            navigationIcon = { navigationIcon?.invoke() },
+            actions = { actions?.invoke() },
+            windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+        )
+    }
+}
+
+/**
+ * 放进列表首项的搜索栏（与 [SearchAppBar] 同一套胶囊 + 全屏展开搜索逻辑，但不再固定在顶栏）。
+ * 用于消息页「搜索跟随卡片滑动」。
+ */
+@Composable
+fun SearchBarInList(
+    searchText: String,
+    onSearchTextChange: (String) -> Unit,
+    onClearClick: () -> Unit,
+    snackbarHostState: SnackbarHostState,
+    modifier: Modifier = Modifier,
+    defaultContent: @Composable BoxScope.(bottomPadding: Dp, closeSearch: () -> Unit) -> Unit = { _, _ -> },
+    searchContent: @Composable BoxScope.(bottomPadding: Dp, closeSearch: () -> Unit) -> Unit = { _, _ -> },
+) {
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val scope = rememberCoroutineScope()
+    val searchBarState = rememberContainedSearchBarState()
+    val textFieldState = rememberTextFieldState()
+    val currentQuery = textFieldState.text.toString()
+    val latestSearchText by rememberUpdatedState(searchText)
+    val isSearchExpanded = searchBarState.currentValue != SearchBarValue.Collapsed ||
+        searchBarState.targetValue != SearchBarValue.Collapsed
+    var previousSearchBarValue by remember { mutableStateOf(searchBarState.currentValue) }
+    var shouldClearOnCollapse by remember { mutableStateOf(true) }
+    val clearSearchText: () -> Unit = {
+        textFieldState.setTextAndPlaceCursorAtEnd("")
+        onClearClick()
+    }
+    val collapseAndClear: () -> Unit = {
+        shouldClearOnCollapse = false
+        clearSearchText()
+        scope.launch { searchBarState.animateToCollapsed() }
+        focusManager.clearFocus()
+        keyboardController?.hide()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { keyboardController?.hide() }
+    }
+    LaunchedEffect(searchText) {
+        val current = textFieldState.text.toString()
+        if (current != searchText) textFieldState.setTextAndPlaceCursorAtEnd(searchText)
+    }
+    LaunchedEffect(textFieldState, latestSearchText) {
+        snapshotFlow { textFieldState.text.toString() }
+            .distinctUntilChanged()
+            .collect { value -> if (value != latestSearchText) onSearchTextChange(value) }
+    }
+    LaunchedEffect(searchBarState) {
+        snapshotFlow { searchBarState.currentValue }
+            .distinctUntilChanged()
+            .collect { value ->
+                val collapsedFromExpanded =
+                    previousSearchBarValue != SearchBarValue.Collapsed && value == SearchBarValue.Collapsed
+                previousSearchBarValue = value
+                if (collapsedFromExpanded) {
+                    if (shouldClearOnCollapse) clearSearchText()
+                    shouldClearOnCollapse = true
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                }
+            }
+    }
+    BackHandler(isSearchExpanded) {
+        if (isSearchExpanded) collapseAndClear()
+    }
+
+    val inputField: @Composable () -> Unit = {
+        SearchBarDefaults.InputField(
+            textFieldState = textFieldState,
+            searchBarState = searchBarState,
+            onSearch = {
+                focusManager.clearFocus()
+                keyboardController?.hide()
+            },
+            leadingIcon = {
+                if (isSearchExpanded) {
+                    IconButton(
+                        modifier = Modifier.padding(end = 8.dp),
+                        onClick = { collapseAndClear() },
+                        colors = IconButtonDefaults.iconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, null)
+                    }
+                } else {
+                    Icon(Icons.Filled.Search, null)
+                }
+            },
+            trailingIcon = {
+                if (isSearchExpanded && currentQuery.isNotEmpty()) {
+                    IconButton(
+                        onClick = { clearSearchText() },
+                        content = { Icon(Icons.Filled.Close, null) },
+                    )
+                }
+            },
+            interactionSource = interactionSource,
+        )
+    }
+
+    Box(modifier = modifier) {
+        SearchBar(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                .padding(top = 8.dp, bottom = 6.dp),
+            state = searchBarState,
+            inputField = inputField,
+            colors = SearchBarDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
+        )
+    }
+
+    if (isSearchExpanded) {
+        ExpandedFullScreenContainedSearchBar(
+            state = searchBarState,
+            inputField = inputField,
+            windowInsets = { SearchBarDefaults.fullScreenWindowInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) },
+            content = {
+                WindowNavigationEventBridge()
+                val bottomPadding = SearchBarDefaults.fullScreenWindowInsets.asPaddingValues().calculateBottomPadding()
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (currentQuery.isNotEmpty()) {
+                        searchContent(bottomPadding, collapseAndClear)
+                    } else {
+                        defaultContent(bottomPadding, collapseAndClear)
+                    }
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .imePadding()
+                            .padding(bottom = 16.dp)
+                    ) {
+                        SnackBarHost(hostState = snackbarHostState)
+                    }
+                }
+            },
+        )
+    }
+}

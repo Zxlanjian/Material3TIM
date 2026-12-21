@@ -53,6 +53,7 @@ data class SettingsUiState(
 @Immutable
 data class SettingsScreenActions(
     val onOpenTheme: () -> Unit,
+    val onOpenCustomFeatures: () -> Unit,
     val onSetUiModeIndex: (Int) -> Unit,
     val onOpenAbout: () -> Unit,
     val onSetDoubleTapPlusOne: (Boolean) -> Unit,

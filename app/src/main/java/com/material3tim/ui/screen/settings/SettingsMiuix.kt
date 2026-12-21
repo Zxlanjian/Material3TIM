@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.SwipeVertical
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -197,6 +198,21 @@ fun SettingPagerMiuix(
                                     )
                                 },
                                 onClick = actions.onOpenTheme,
+                            )
+                        },
+                        CardItem("customFeatures") {
+                            ArrowPreference(
+                                title = stringResource(id = R.string.settings_custom_features),
+                                summary = stringResource(id = R.string.settings_custom_features_summary),
+                                startAction = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Tune,
+                                        contentDescription = null,
+                                        modifier = Modifier.padding(end = 6.dp),
+                                        tint = colorScheme.onBackground,
+                                    )
+                                },
+                                onClick = actions.onOpenCustomFeatures,
                             )
                         },
                         CardItem("doubleTapPlusOne") {

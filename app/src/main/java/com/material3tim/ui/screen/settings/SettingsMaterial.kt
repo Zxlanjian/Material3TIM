@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.SwipeVertical
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -128,6 +129,27 @@ fun SettingPagerMaterial(
                                 Icon(
                                     imageVector = Icons.Filled.Palette,
                                     contentDescription = stringResource(id = R.string.settings_theme),
+                                )
+                            },
+                            trailingContent = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                )
+                            },
+                        )
+                    },
+                    {
+                        SegmentedListItem(
+                            onClick = actions.onOpenCustomFeatures,
+                            headlineContent = { Text(stringResource(id = R.string.settings_custom_features)) },
+                            supportingContent = {
+                                Text(stringResource(id = R.string.settings_custom_features_summary))
+                            },
+                            leadingContent = {
+                                Icon(
+                                    imageVector = Icons.Filled.Tune,
+                                    contentDescription = null,
                                 )
                             },
                             trailingContent = {

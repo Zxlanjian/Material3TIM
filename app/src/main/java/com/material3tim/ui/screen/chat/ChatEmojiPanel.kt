@@ -92,7 +92,9 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.ProgressiveBlur
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextField
@@ -126,6 +128,33 @@ internal val ChatEmojiPanelHeight = 280.dp
 /** 表情包底部入口索引（「最近」已按需求移除，只保留收藏 / 全部表情包）。 */
 private const val STICKER_TAB_FAVORITES = 0
 private const val STICKER_TAB_ALL = 1
+
+/** 按自定义开关过滤顶部「表情 / 表情包」入口。 */
+private fun visibleEmojiPanelTabs(custom: com.material3tim.data.repository.ChatCustomizationState): List<ChatEmojiPanelTab> =
+    ChatEmojiPanelTab.entries.filter { tab ->
+        when (tab) {
+            ChatEmojiPanelTab.Emoji -> custom.emojiTabEmojiVisible
+            ChatEmojiPanelTab.Stickers -> custom.emojiTabStickersVisible
+        }
+    }
+
+/** 按自定义开关过滤贴纸页底部「收藏 / 全部表情包」入口。 */
+private fun visibleStickerBottomTabs(custom: com.material3tim.data.repository.ChatCustomizationState): List<Int> =
+    buildList {
+        if (custom.stickerTabFavoritesVisible) add(STICKER_TAB_FAVORITES)
+        if (custom.stickerTabAllPacksVisible) add(STICKER_TAB_ALL)
+    }
+
+/** 表情选择页面板高度：开启自定义后直接使用自定义值，否则沿用 max(IME 快照, 280dp)。 */
+@Composable
+private fun chatEmojiPanelHeight(
+    custom: com.material3tim.data.repository.ChatCustomizationState,
+    imeHeight: Dp,
+): Dp = if (custom.emojiHeightEnabled) {
+    custom.emojiHeightDp.coerceIn(180f, 600f).dp
+} else {
+    maxOf(imeHeight, ChatEmojiPanelHeight)
+}
 
 /** 表情包按名称搜索（两种 UI 模式共用）。 */
 internal fun searchStickerPacks(
@@ -351,8 +380,16 @@ internal fun ChatEmojiPanelMaterial(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
+    val custom = LocalChatCustomization.current
     var tab by rememberSaveable { mutableStateOf(ChatEmojiPanelTab.Stickers) }
     var query by rememberSaveable { mutableStateOf("") }
+    val visibleTabs = remember(custom.emojiTabEmojiVisible, custom.emojiTabStickersVisible) {
+        visibleEmojiPanelTabs(custom)
+    }
+    val effectiveTab = visibleTabs.firstOrNull { it == tab } ?: visibleTabs.firstOrNull()
+    LaunchedEffect(visibleTabs) {
+        if (effectiveTab != null && effectiveTab != tab) tab = effectiveTab
+    }
     // 面板打开即触发一次刷新（收藏/表情包）；切换底部 tab 也会再触发（bridge 内部 30s 节流）。
     val emojiData = rememberEmojiPanelData()
     LaunchedEffect(Unit) { emojiData.refresh() }
@@ -396,14 +433,34 @@ internal fun ChatEmojiPanelMaterial(
         }
     }
 
+    val panelShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    val panelHeight = chatEmojiPanelHeight(custom, imeHeight)
+    val blurBackdrop = if (custom.panelProgressiveBlur) LocalChatComposerBackdrop.current else null
+    val panelColor = if (blurBackdrop != null) {
+        colorScheme.surfaceContainerLow.copy(alpha = 0.82f)
+    } else {
+        colorScheme.surfaceContainerLow
+    }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             // 顶部不padding：面板直接贴住输入栏（旧 8dp 顶部缝是「输入栏-面板空隙」的来源）。
-            // 高度 = max(IME 高度, 下限)：与键盘位同高互换，min 保证小屏幕放得下。
-            .height(maxOf(imeHeight, ChatEmojiPanelHeight)),
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        color = colorScheme.surfaceContainerLow,
+            // 高度：开启自定义时使用自定义值，否则 max(IME 高度, 下限)。
+            .height(panelHeight)
+            .clip(panelShape)
+            .then(
+                if (blurBackdrop != null) {
+                    Modifier.progressiveTextureBlur(
+                        backdrop = blurBackdrop,
+                        shape = panelShape,
+                        blurRadius = 25f,
+                        gradient = ProgressiveBlur.Bottom,
+                    )
+                } else Modifier
+            )
+            .background(panelColor),
+        shape = panelShape,
+        color = androidx.compose.ui.graphics.Color.Transparent,
         contentColor = colorScheme.onSurface,
     ) {
         Column(
@@ -414,13 +471,29 @@ internal fun ChatEmojiPanelMaterial(
                 // 表情包页有自己的分类层（收藏/全部），单独补底部 margin。
                 .padding(top = 10.dp),
         ) {
-            EmojiTabRowMaterial(
-                selected = tab,
-                onSelect = { tab = it },
-                modifier = Modifier.padding(horizontal = 12.dp),
-            )
+            when {
+                visibleTabs.size >= 2 -> EmojiTabRowMaterial(
+                    selected = effectiveTab ?: ChatEmojiPanelTab.Stickers,
+                    onSelect = { tab = it },
+                    tabs = visibleTabs,
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+                visibleTabs.size == 1 -> Text(
+                    text = stringResource(visibleTabs.first().labelRes),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+                else -> Text(
+                    text = stringResource(R.string.custom_emoji_all_hidden),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
             Spacer(Modifier.height(8.dp))
-            when (tab) {
+            when (effectiveTab) {
                 ChatEmojiPanelTab.Emoji -> EmojiGridMaterial(
                     onEmojiClick = composer::appendEmoji,
                     superEmojis = emojiData.superEmojis,
@@ -448,6 +521,7 @@ internal fun ChatEmojiPanelMaterial(
                         .padding(bottom = 8.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
                 )
 
+                null -> Box(Modifier.weight(1f))
             }
         }
     }
@@ -457,11 +531,12 @@ internal fun ChatEmojiPanelMaterial(
 private fun EmojiTabRowMaterial(
     selected: ChatEmojiPanelTab,
     onSelect: (ChatEmojiPanelTab) -> Unit,
+    tabs: List<ChatEmojiPanelTab> = ChatEmojiPanelTab.entries,
     modifier: Modifier = Modifier,
 ) {
-    // Material 3 Expressive Connected Button Group：三个分段共用外轮廓，只用 2dp 间隙，
+    // Material 3 Expressive Connected Button Group：多个分段共用外轮廓，只用 2dp 间隙，
     // 首/尾分段是外侧大圆角，中间分段是小圆角。
-    val entries = ChatEmojiPanelTab.entries
+    val entries = tabs
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
@@ -659,8 +734,15 @@ private fun StickerTabMaterial(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    // 底部入口：收藏 / 全部表情包（「最近」已按需求移除），默认「全部表情包」。
+    val custom = LocalChatCustomization.current
+    // 底部入口：收藏 / 全部表情包（可被自定义开关单独隐藏）。
     var bottomTab by rememberSaveable { mutableStateOf(STICKER_TAB_FAVORITES) }
+    val visibleBottomTabs = remember(
+        custom.stickerTabFavoritesVisible,
+        custom.stickerTabAllPacksVisible,
+    ) { visibleStickerBottomTabs(custom) }
+    val effectiveBottomTab = bottomTab.takeIf { it in visibleBottomTabs }
+        ?: visibleBottomTabs.firstOrNull()
     // 包详情：rememberSaveable 记录当前打开的 packId/包名；切底部 tab / 面板重建时重置。
     var selectedPackId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedPackName by rememberSaveable { mutableStateOf("") }
@@ -668,7 +750,7 @@ private fun StickerTabMaterial(
     val packDetailState = rememberStickerPackEmojis(selectedPackId, packRetryTick)
     LaunchedEffect(Unit) { selectedPackId = null }
     // 切到收藏/全部表情包 tab 时重新刷新（打开面板时父级已触发一次）并退出包详情。
-    LaunchedEffect(bottomTab) {
+    LaunchedEffect(effectiveBottomTab) {
         selectedPackId = null
         onRefresh()
     }
@@ -683,7 +765,7 @@ private fun StickerTabMaterial(
                 onSendSticker = onSendStickerPackEmoji,
                 modifier = Modifier.weight(1f),
             )
-        } else if (bottomTab == STICKER_TAB_FAVORITES) {
+        } else if (effectiveBottomTab == STICKER_TAB_FAVORITES) {
             // 收藏：用户自己「添加到表情」收集的单张表情图片；点击直接以表情形态发送。
             FavoriteEmojiGrid(
                 items = favorites,
@@ -695,7 +777,7 @@ private fun StickerTabMaterial(
                     .fillMaxWidth()
                     .weight(1f),
             )
-        } else {
+        } else if (effectiveBottomTab == STICKER_TAB_ALL) {
             StickerSearchFieldMaterial(
                 query = query,
                 onQueryChange = onQueryChange,
@@ -731,13 +813,31 @@ private fun StickerTabMaterial(
                     }
                 }
             }
+        } else {
+            Box(Modifier.fillMaxWidth().weight(1f))
         }
         Spacer(Modifier.height(6.dp))
-        EmojiBottomRowMaterial(
-            selectedTab = bottomTab,
-            onSelect = { bottomTab = it },
-            modifier = Modifier.padding(horizontal = 12.dp),
-        )
+        when {
+            visibleBottomTabs.size >= 2 -> EmojiBottomRowMaterial(
+                selectedTab = effectiveBottomTab ?: STICKER_TAB_FAVORITES,
+                onSelect = { bottomTab = it },
+                tabs = visibleBottomTabs,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+            visibleBottomTabs.size == 1 -> Text(
+                text = stringResource(
+                    if (visibleBottomTabs.first() == STICKER_TAB_FAVORITES) {
+                        R.string.emoji_favorites
+                    } else {
+                        R.string.emoji_all_packs
+                    }
+                ),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+        }
     }
 }
 
@@ -1103,14 +1203,14 @@ private fun StickerPackCardMaterial(pack: StickerPack, onClick: () -> Unit) {
 private fun EmojiBottomRowMaterial(
     selectedTab: Int,
     onSelect: (Int) -> Unit,
+    tabs: List<Int> = listOf(STICKER_TAB_FAVORITES, STICKER_TAB_ALL),
     modifier: Modifier = Modifier,
 ) {
     // 与顶部「表情 / 表情包」一致：Material 3 Expressive Connected Button Group，
     // 两段共用外轮廓、2dp 间隙，首/尾为外侧大圆角。
-    val entries = listOf(
-        STICKER_TAB_FAVORITES to R.string.emoji_favorites,
-        STICKER_TAB_ALL to R.string.emoji_all_packs,
-    )
+    val entries = tabs.map { tabId ->
+        tabId to if (tabId == STICKER_TAB_FAVORITES) R.string.emoji_favorites else R.string.emoji_all_packs
+    }
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
@@ -1148,8 +1248,15 @@ internal fun ChatEmojiPanelMiuix(
     // 最近一次 IME 的高度（0 = 未知，回退固定高度）：面板与键盘同高（键盘位无缝互换）。
     imeHeight: Dp = 0.dp,
 ) {
+    val custom = LocalChatCustomization.current
     var tab by rememberSaveable { mutableStateOf(ChatEmojiPanelTab.Stickers) }
-    val tabs = ChatEmojiPanelTab.entries.map { stringResource(it.labelRes) }
+    val visibleTabs = remember(custom.emojiTabEmojiVisible, custom.emojiTabStickersVisible) {
+        visibleEmojiPanelTabs(custom)
+    }
+    val effectiveTab = visibleTabs.firstOrNull { it == tab } ?: visibleTabs.firstOrNull()
+    LaunchedEffect(visibleTabs) {
+        if (effectiveTab != null && effectiveTab != tab) tab = effectiveTab
+    }
     val emojiData = rememberEmojiPanelData()
     LaunchedEffect(Unit) { emojiData.refresh() }
     val context = LocalContext.current
@@ -1195,15 +1302,28 @@ internal fun ChatEmojiPanelMiuix(
     // Phase 2f：面板内玻璃 Tab 的独立采样源。面板是不透明圆角底且位于聊天页的录制层内，
     // 直接采样页面 backdrop 会把 Tab 自身（上一帧）录进去形成反馈叠亮；这里只录制面板底色。
     val panelBackdrop = rememberPageBackdrop(LocalEnableBlur.current)
+    val panelShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    val panelHeight = chatEmojiPanelHeight(custom, imeHeight)
+    val blurBackdrop = if (custom.panelProgressiveBlur) LocalChatComposerBackdrop.current else null
+    val panelColor = if (blurBackdrop != null) colorScheme.surface.copy(alpha = 0.82f) else colorScheme.surface
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            // 顶部不padding：面板直接贴住输入栏；高度 = max(IME 高度, 下限)——
-            // 与键盘位同高互换，min 保证小屏幕放得下；内容底部避开手势条。
-            .height(maxOf(imeHeight, ChatEmojiPanelHeight))
-            .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-            .background(colorScheme.surface),
+            // 顶部不padding：面板直接贴住输入栏；高度：自定义开启时用自定义值，否则取 IME/下限。
+            .height(panelHeight)
+            .clip(panelShape)
+            .then(
+                if (blurBackdrop != null) {
+                    Modifier.progressiveTextureBlur(
+                        backdrop = blurBackdrop,
+                        shape = panelShape,
+                        blurRadius = 25f,
+                        gradient = ProgressiveBlur.Bottom,
+                    )
+                } else Modifier
+            )
+            .background(panelColor),
     ) {
         // 采样源只录制不透明面板底色（不含 Tab 自身），玻璃 Tab 采样时不会采到自己。
         if (panelBackdrop != null) {
@@ -1217,30 +1337,49 @@ internal fun ChatEmojiPanelMiuix(
                 // 表情包页有自己的分类层（收藏/全部），单独补底部 margin。
                 .padding(top = 10.dp),
         ) {
-            if (panelBackdrop != null) {
-                // backdrop 可用（模糊开启 + 设备支持 runtime shader）→ miuix-glass 分段玻璃 Tab。
-                GlassSegmentedTabRow(
-                    tabs = tabs,
-                    selectedIndex = tab.ordinal,
-                    onSelect = { index ->
-                        tab = ChatEmojiPanelTab.entries.getOrElse(index) { ChatEmojiPanelTab.Emoji }
-                    },
-                    backdrop = panelBackdrop,
-                    modifier = Modifier.padding(horizontal = 12.dp),
+            val visibleLabels = visibleTabs.map { stringResource(it.labelRes) }
+            when {
+                visibleTabs.size >= 2 -> {
+                    val selectedVisibleIndex = visibleTabs.indexOf(effectiveTab).coerceAtLeast(0)
+                    if (panelBackdrop != null) {
+                        // backdrop 可用（模糊开启 + 设备支持 runtime shader）→ miuix-glass 分段玻璃 Tab。
+                        GlassSegmentedTabRow(
+                            tabs = visibleLabels,
+                            selectedIndex = selectedVisibleIndex,
+                            onSelect = { index ->
+                                tab = visibleTabs.getOrElse(index) { ChatEmojiPanelTab.Emoji }
+                            },
+                            backdrop = panelBackdrop,
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                        )
+                    } else {
+                        // 回退：关闭模糊 / 设备不支持 runtime shader → 原 Miuix TabRow。
+                        TabRow(
+                            tabs = visibleLabels,
+                            selectedTabIndex = selectedVisibleIndex,
+                            onTabSelected = { index ->
+                                tab = visibleTabs.getOrElse(index) { ChatEmojiPanelTab.Emoji }
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                        )
+                    }
+                }
+                visibleTabs.size == 1 -> MiuixText(
+                    text = stringResource(visibleTabs.first().labelRes),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 )
-            } else {
-                // 回退：关闭模糊 / 设备不支持 runtime shader → 原 Miuix TabRow。
-                TabRow(
-                    tabs = tabs,
-                    selectedTabIndex = tab.ordinal,
-                    onTabSelected = { index ->
-                        tab = ChatEmojiPanelTab.entries.getOrElse(index) { ChatEmojiPanelTab.Emoji }
-                    },
-                    modifier = Modifier.padding(horizontal = 12.dp),
+                else -> MiuixText(
+                    text = stringResource(R.string.custom_emoji_all_hidden),
+                    fontSize = 14.sp,
+                    color = colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
             Spacer(Modifier.height(8.dp))
-            when (tab) {
+            when (effectiveTab) {
                 ChatEmojiPanelTab.Emoji -> EmojiGridMiuix(
                     onEmojiClick = composer::appendEmoji,
                     superEmojis = emojiData.superEmojis,
@@ -1266,6 +1405,8 @@ internal fun ChatEmojiPanelMiuix(
                         .weight(1f)
                         .padding(bottom = 8.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
                 )
+
+                null -> Box(Modifier.weight(1f))
             }
         }
     }
@@ -1286,25 +1427,31 @@ private fun StickerTabMiuix(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val custom = LocalChatCustomization.current
     var query by rememberSaveable { mutableStateOf("") }
-    // 底部 TabRow：0 = 收藏，1 = 全部表情包（默认）。「最近」已按需求移除。
+    // 底部 TabRow：收藏 / 全部表情包（可被自定义开关单独隐藏）。
     var bottomTab by rememberSaveable { mutableStateOf(STICKER_TAB_FAVORITES) }
+    val visibleBottomTabs = remember(
+        custom.stickerTabFavoritesVisible,
+        custom.stickerTabAllPacksVisible,
+    ) { visibleStickerBottomTabs(custom) }
+    val effectiveBottomTab = bottomTab.takeIf { it in visibleBottomTabs }
+        ?: visibleBottomTabs.firstOrNull()
     // 包详情：rememberSaveable 记录当前打开的 packId/包名；切底部 tab / 面板重建时重置。
     var selectedPackId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedPackName by rememberSaveable { mutableStateOf("") }
     var packRetryTick by remember { mutableIntStateOf(0) }
     val packDetailState = rememberStickerPackEmojis(selectedPackId, packRetryTick)
     LaunchedEffect(Unit) { selectedPackId = null }
-    LaunchedEffect(bottomTab) {
+    LaunchedEffect(effectiveBottomTab) {
         selectedPackId = null
         onRefresh()
     }
     val packs = remember(query, allPacks) { searchStickerPacks(query, allPacks) }
-    val favoritesOnly = bottomTab == STICKER_TAB_FAVORITES
-    val bottomLabels = listOf(
-        stringResource(R.string.emoji_favorites),
-        stringResource(R.string.emoji_all_packs),
-    )
+    val favoritesOnly = effectiveBottomTab == STICKER_TAB_FAVORITES
+    val bottomLabels = visibleBottomTabs.map { tabId ->
+        stringResource(if (tabId == STICKER_TAB_FAVORITES) R.string.emoji_favorites else R.string.emoji_all_packs)
+    }
     Column(modifier = modifier.fillMaxWidth()) {
         if (selectedPackId != null) {
             StickerPackDetailContent(
@@ -1328,7 +1475,7 @@ private fun StickerTabMiuix(
                     .fillMaxWidth()
                     .weight(1f),
             )
-        } else {
+        } else if (effectiveBottomTab == STICKER_TAB_ALL) {
             TextField(
                 value = query,
                 onValueChange = { query = it },
@@ -1425,24 +1572,48 @@ private fun StickerTabMiuix(
                     }
                 }
             }
+        } else {
+            Box(Modifier.fillMaxWidth().weight(1f))
         }
         Spacer(Modifier.height(6.dp))
-        if (backdrop != null) {
-            // 同上层 Tab：面板级玻璃分段 Tab（采样面板底色，不采样自身）。
-            GlassSegmentedTabRow(
-                tabs = bottomLabels,
-                selectedIndex = bottomTab,
-                onSelect = { bottomTab = it },
-                backdrop = backdrop,
-                modifier = Modifier.padding(horizontal = 12.dp),
-            )
-        } else {
-            // 回退：关闭模糊 / 设备不支持 runtime shader → 原 Miuix TabRow。
-            TabRow(
-                tabs = bottomLabels,
-                selectedTabIndex = bottomTab,
-                onTabSelected = { bottomTab = it },
-                modifier = Modifier.padding(horizontal = 12.dp),
+        when {
+            visibleBottomTabs.size >= 2 -> {
+                val selectedBottomIndex = visibleBottomTabs.indexOf(effectiveBottomTab).coerceAtLeast(0)
+                if (backdrop != null) {
+                    // 同上层 Tab：面板级玻璃分段 Tab（采样面板底色，不采样自身）。
+                    GlassSegmentedTabRow(
+                        tabs = bottomLabels,
+                        selectedIndex = selectedBottomIndex,
+                        onSelect = { index ->
+                            bottomTab = visibleBottomTabs.getOrElse(index) { STICKER_TAB_FAVORITES }
+                        },
+                        backdrop = backdrop,
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
+                } else {
+                    // 回退：关闭模糊 / 设备不支持 runtime shader → 原 Miuix TabRow。
+                    TabRow(
+                        tabs = bottomLabels,
+                        selectedTabIndex = selectedBottomIndex,
+                        onTabSelected = { index ->
+                            bottomTab = visibleBottomTabs.getOrElse(index) { STICKER_TAB_FAVORITES }
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
+                }
+            }
+            visibleBottomTabs.size == 1 -> MiuixText(
+                text = stringResource(
+                    if (visibleBottomTabs.first() == STICKER_TAB_FAVORITES) {
+                        R.string.emoji_favorites
+                    } else {
+                        R.string.emoji_all_packs
+                    }
+                ),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
     }

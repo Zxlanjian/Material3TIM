@@ -102,6 +102,7 @@ import com.material3tim.ui.screen.profile.ProfilePager
 import com.material3tim.ui.screen.profile.ServicesScreen
 import com.material3tim.ui.screen.profile.SupportDevelopmentScreen
 import com.material3tim.ui.screen.profile.WalletScreen
+import com.material3tim.ui.screen.settings.CustomFeaturesScreen
 import com.material3tim.ui.screen.settings.SettingPager
 import com.material3tim.ui.theme.LocalColorMode
 import com.material3tim.ui.theme.LocalEnableBlur
@@ -259,6 +260,7 @@ fun M3TimRoot(
                             SupportDevelopmentScreen()
                         }
                         entry<Route.ColorPalette>(swipeDismiss = swipeDismiss) { ColorPaletteScreen() }
+                        entry<Route.CustomFeatures>(swipeDismiss = swipeDismiss) { CustomFeaturesScreen() }
                         entry<Route.About>(swipeDismiss = swipeDismiss) { AboutScreen() }
                         entry<Route.ChatDetail>(swipeDismiss = swipeDismiss) { key ->
                             ChatDetailScreen(key.chatId, key.jumpToSeq, key.jumpToMsgId)

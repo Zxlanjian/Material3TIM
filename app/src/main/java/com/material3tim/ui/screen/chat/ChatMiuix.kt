@@ -89,6 +89,7 @@ import com.material3tim.ui.component.ScrollToTopOnChange
 import com.material3tim.ui.component.SearchStatus
 import com.material3tim.ui.component.miuix.SearchBarFake
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.material3tim.data.repository.ChatCustomizationStore
 import com.material3tim.ui.ChatListJumpRequests
 import com.material3tim.ui.navigation3.LocalNavigator
 import com.material3tim.ui.navigation3.Route
@@ -145,6 +146,8 @@ fun ChatPagerMiuix(
     }
     val searchStatus = uiState.searchStatus
     val enableBlur = LocalEnableBlur.current
+    val chatCustom by ChatCustomizationStore.state.collectAsStateWithLifecycle()
+    val followListSearch = chatCustom.homeSearchFollowList
     val density = LocalDensity.current
 
     val scrollBehavior = MiuixScrollBehavior()
@@ -224,7 +227,8 @@ fun ChatPagerMiuix(
         if (targetIndex >= 0) {
             lastJumpedChatId = nextChat.id
             // 单次系统动画精确滚到该行并停在列表顶部；新请求重启 LaunchedEffect 会取消上一次滚动。
-            lazyListState.animateScrollToItem(targetIndex)
+            // 搜索栏作为列表首项时整体下标后移 1。
+            lazyListState.animateScrollToItem(targetIndex + if (followListSearch) 1 else 0)
         }
     }
 
@@ -273,10 +277,14 @@ fun ChatPagerMiuix(
                 title = stringResource(R.string.chats),
                 scrollBehavior = scrollBehavior,
                 expandable = false,
-                // 首页顶栏的 Glass band 固定开启：此前 band 完全由 scrollBehavior.contentOffset
-                // 决定，列表在顶部被消息刷新重新锚定后 contentOffset 抖动会让玻璃 band 直接淡出，
-                // 表现为「回到首页/消息刷新后顶栏模糊消失」。固定 scrolled=true 保持毛玻璃常驻。
-                isContentScrolled = true,
+                // 首页顶栏的 Glass band：默认常驻（isContentScrolled=true）避免刷新重锚时 band 淡出；
+                // 开启「顶栏菜单上滑显示」后恢复 MIUIX 默认机制：随列表滚动（canScrollBackward）
+                // 驱动 GlassTopAppBar 的按钮浮起/上滑显示与 band 渐变。
+                isContentScrolled = if (chatCustom.glassMenuScrollReveal) {
+                    lazyListState.canScrollBackward
+                } else {
+                    true
+                },
                 modifier = Modifier.onSizeChanged { topBarHeightPx = it.height },
                 backdrop = backdrop,
                 actions = {
@@ -321,6 +329,7 @@ fun ChatPagerMiuix(
                     }
                 },
                 bottomContent = {
+                    if (!followListSearch) {
                             Box(
                                 modifier = Modifier
                                     .alpha(if (searchStatus.isCollapsed()) 1f else 0f)
@@ -350,6 +359,7 @@ fun ChatPagerMiuix(
                                     searchBarTopPadding = dynamicTopPadding,
                                 )
                             }
+                    }
                 },
             )
         },
@@ -493,7 +503,7 @@ fun ChatPagerMiuix(
                 },
                 refreshTexts = refreshTexts,
                 contentPadding = PaddingValues(
-                    top = effectiveTopBarHeight + 18.dp,
+                    top = effectiveTopBarHeight + if (followListSearch) 12.dp else 18.dp,
                     start = innerPadding.calculateStartPadding(layoutDirection),
                     end = innerPadding.calculateEndPadding(layoutDirection),
                 ),
@@ -508,12 +518,32 @@ fun ChatPagerMiuix(
                             .nestedScroll(scrollBehavior.nestedScrollConnection),
                         contentPadding = PaddingValues(
                             // 与刷新指示器文字之间留出间距，避免文字紧贴第一条会话卡片。
-                            top = innerPadding.calculateTopPadding() + 20.dp,
+                            top = innerPadding.calculateTopPadding() +
+                                if (followListSearch) 6.dp else 20.dp,
                             start = innerPadding.calculateStartPadding(layoutDirection),
                             end = innerPadding.calculateEndPadding(layoutDirection),
                         ),
                         overscrollEffect = null,
                     ) {
+                        if (followListSearch) {
+                            // 搜索栏作为列表首项：跟随消息卡片顶部一起上下滑动，不再固定顶栏。
+                            item(key = "home_search_bar") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .pointerInput(Unit) {
+                                            detectTapGestures {
+                                                navigator.push(Route.GlobalSearch)
+                                            }
+                                        },
+                                ) {
+                                    SearchBarFake(
+                                        label = stringResource(R.string.chat_search_hint),
+                                        searchBarTopPadding = 4.dp,
+                                    )
+                                }
+                            }
+                        }
                         // 会话列表：每条会话一张独立卡片（间隔由 ChatCardMiuix 的 12dp 下边距提供；
                         // 与置顶区/搜索页一致，不再使用 HyperOS4 分段卡片）。
                         items(uiState.chats, key = { it.id }, contentType = { "chat" }) { chat ->
@@ -624,12 +654,25 @@ private fun ChatRowContentMiuix(
     scrolling: Boolean = false,
 ) {
     val pinned = chat.isPinned
+    val listCustom by ChatCustomizationStore.state.collectAsStateWithLifecycle()
+    val hasUnread = chat.unreadCount > 0
+    val mutedTone = chat.isMuted && listCustom.mutedConversationTextTone
     // 摘要前可能带提醒标签（如 [有人@我]）：标签用 Miuix 错误红色，其余保持次级文字色。
     val summary = chatSummaryAnnotated(chat, tagColor = colorScheme.error)
     // 说明：不要用 container 色直接做卡片底色再配 on 色（Miuix 默认调色板对比度不适合）。
-    // 置顶只用主题色竖条 + 置顶标签表达，文字始终用 onSurface / onSurfaceVariantSummary。
-    val titleColor = colorScheme.onSurface
-    val secondaryColor = colorScheme.onSurfaceVariantSummary
+    // 免打扰会话（开启灰度自定义）：无新消息 → 淡灰；有新消息 → 深灰。
+    val titleColor = if (mutedTone) {
+        if (hasUnread) colorScheme.onSurface.copy(alpha = 0.86f)
+        else colorScheme.onSurfaceVariantSummary.copy(alpha = 0.55f)
+    } else {
+        colorScheme.onSurface
+    }
+    val secondaryColor = if (mutedTone) {
+        if (hasUnread) colorScheme.onSurfaceVariantSummary.copy(alpha = 0.90f)
+        else colorScheme.onSurfaceVariantSummary.copy(alpha = 0.50f)
+    } else {
+        colorScheme.onSurfaceVariantSummary
+    }
         Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
             if (pinned) {
                 Box(
@@ -721,19 +764,20 @@ private fun ChatRowContentMiuix(
                         )
                     }
                     if (chat.unreadCount > 0) {
-                        // 免打扰未读：用 Miuix 配色方案里的 secondaryContainer 角色，避免
-                        // surfaceVariant 在会话卡片底色上对比度过低；仍与正常未读（primary）区分。
+                        // 免打扰未读：开启自定义时改用 MIUIX 蓝（#3482FF）；
+                        // 否则沿用配色方案里的 secondaryContainer，仍与正常未读（primary）区分。
                         val mutedUnread = chat.isMuted
+                        val blueMutedBadge = mutedUnread && listCustom.mutedBadgeMiuixBlue
                         Badge(
-                            containerColor = if (mutedUnread) {
-                                colorScheme.secondaryContainer
-                            } else {
-                                colorScheme.primary
+                            containerColor = when {
+                                blueMutedBadge -> androidx.compose.ui.graphics.Color(0xFF3482FF)
+                                mutedUnread -> colorScheme.secondaryContainer
+                                else -> colorScheme.primary
                             },
-                            contentColor = if (mutedUnread) {
-                                colorScheme.onSecondaryContainer
-                            } else {
-                                colorScheme.onPrimary
+                            contentColor = when {
+                                blueMutedBadge -> androidx.compose.ui.graphics.Color.White
+                                mutedUnread -> colorScheme.onSecondaryContainer
+                                else -> colorScheme.onPrimary
                             },
                         ) {
                             Text(text = unreadBadgeText(chat.unreadCount))

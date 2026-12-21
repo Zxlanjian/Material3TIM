@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_custom_features">自定义功能</string>
+    <string name="settings_custom_features_summary">消息列表、聊天页、表情与消息菜单的个性化设置</string>
+
+    <string name="custom_section_appearance">界面与消息列表</string>
+    <string name="custom_glass_menu_scroll">顶栏菜单上滑显示</string>
+    <string name="custom_glass_menu_scroll_summary">开启模糊时，顶栏菜单圆形液态玻璃恢复 MIUIX 默认：内容上滑后才浮起显示</string>
+    <string name="custom_home_search_follow">消息页搜索跟随卡片滑动</string>
+    <string name="custom_home_search_follow_summary">搜索栏不再固定在顶栏，而是跟随消息卡片顶部一起上下滑动</string>
+    <string name="custom_muted_badge_blue">免打扰气泡使用 MIUIX 蓝</string>
+    <string name="custom_muted_badge_blue_summary">免打扰会话的未读气泡由灰色改为 MIUIX 蓝（#3482FF）</string>
+    <string name="custom_muted_text_tone">免打扰会话文字灰度</string>
+    <string name="custom_muted_text_tone_summary">没有新消息时显示淡灰色，有新消息时显示深灰色</string>
+
+    <string name="custom_section_chat">聊天页</string>
+    <string name="custom_show_message_time">显示消息时间</string>
+    <string name="custom_show_message_time_summary">关闭后聊天气泡下方不再显示时间标签</string>
+    <string name="custom_bubble_corner">自定义消息气泡圆角</string>
+    <string name="custom_bubble_corner_summary">开启后可调整气泡大圆角（0–32dp）</string>
+    <string name="custom_bubble_corner_value">圆角大小</string>
+    <string name="custom_hide_voice">隐藏语音按钮</string>
+    <string name="custom_hide_voice_summary">隐藏输入栏左侧的语音按钮</string>
+    <string name="custom_bubble_colors">自定义消息气泡颜色</string>
+    <string name="custom_bubble_colors_summary">分别设置我的消息和对方消息的气泡颜色</string>
+    <string name="custom_my_bubble_color">我的消息气泡颜色</string>
+    <string name="custom_other_bubble_color">对方消息气泡颜色</string>
+    <string name="custom_bubble_color_default">默认（跟随主题）</string>
+    <string name="custom_color_dialog_title">输入十六进制颜色</string>
+    <string name="custom_color_dialog_hint">例如 #3482FF 或 #FF3482FF</string>
+    <string name="custom_color_invalid">颜色格式无效</string>
+    <string name="custom_text_style">自定义消息文本大小与粗细</string>
+    <string name="custom_text_style_summary">调整聊天消息正文的字号与加粗</string>
+    <string name="custom_sender_name_style">自定义聊天页用户名称</string>
+    <string name="custom_sender_name_style_summary">加粗或放大发送者昵称</string>
+    <string name="custom_bold">加粗</string>
+    <string name="custom_scale_value">字号缩放</string>
+    <string name="custom_role_badge">管理员/群主头衔着色</string>
+    <string name="custom_role_badge_summary">管理员头衔绿色、群主头衔金色</string>
+    <string name="custom_panel_blur">表情页/更多页背景渐进模糊</string>
+    <string name="custom_panel_blur_summary">跟随「启用顶栏和底栏的模糊效果」开关，为表情与附件面板增加渐进模糊背景</string>
+    <string name="custom_emoji_height">自定义表情选择页高度</string>
+    <string name="custom_emoji_height_summary">调整表情选择面板的展开高度（180–600dp）</string>
+
+    <string name="custom_section_emoji_entries">表情面板入口</string>
+    <string name="custom_emoji_entry_emoji">显示「表情」入口</string>
+    <string name="custom_emoji_entry_stickers">显示「表情包」入口</string>
+    <string name="custom_emoji_entry_favorites">显示「收藏」入口</string>
+    <string name="custom_emoji_entry_all_packs">显示「全部表情包」入口</string>
+    <string name="custom_emoji_entries_summary">可分别隐藏四个入口；一行只剩一个时改为单独标题</string>
+    <string name="custom_emoji_all_hidden">表情面板入口已全部隐藏</string>
+
+    <string name="custom_section_message_menu">消息菜单内容</string>
+    <string name="custom_message_menu_custom">自定义消息菜单内容</string>
+    <string name="custom_message_menu_custom_summary">开启后按下方开关控制长按消息菜单中包含哪些操作</string>
+    <string name="custom_menu_plus_one">+1</string>
+    <string name="custom_menu_copy">复制</string>
+    <string name="custom_menu_forward">转发</string>
+    <string name="custom_menu_multi_select">多选</string>
+    <string name="custom_menu_reply">引用</string>
+    <string name="custom_menu_at_sender">at对方</string>
+    <string name="custom_menu_add_favorite">添加到表情</string>
+    <string name="custom_menu_recall">撤回</string>
+    <string name="custom_menu_delete">删除</string>
+</resources>

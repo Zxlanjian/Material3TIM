@@ -81,7 +81,9 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.TabRowDefaults
+import top.yukonga.miuix.kmp.blur.ProgressiveBlur
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.basic.TabRowWithContour
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
@@ -170,6 +172,9 @@ internal fun ChatAttachPanelMaterial(
     onCameraAction: (Boolean) -> Unit = {},
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val custom = LocalChatCustomization.current
+    val blurBackdrop = if (custom.panelProgressiveBlur) LocalChatComposerBackdrop.current else null
+    val panelShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     // 相机单击：弹出「拍照 / 录像」气泡菜单（锚点=点击位置），不直接拉起相机。
     var cameraMenuVisible by remember { mutableStateOf(false) }
     var cameraMenuOffset by remember { mutableStateOf(IntOffset.Zero) }
@@ -178,9 +183,25 @@ internal fun ChatAttachPanelMaterial(
         // 新 ChatComposerPanel 会按该自然高度测量面板槽位/输入栏键盘位。
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 8.dp),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        color = colorScheme.surfaceContainerLow,
+            .padding(top = 8.dp)
+            .clip(panelShape)
+            .then(
+                if (blurBackdrop != null) {
+                    Modifier.progressiveTextureBlur(
+                        backdrop = blurBackdrop,
+                        shape = panelShape,
+                        blurRadius = 25f,
+                        gradient = ProgressiveBlur.Bottom,
+                    )
+                } else Modifier
+            )
+            .background(
+                if (blurBackdrop != null) colorScheme.surfaceContainerLow.copy(alpha = 0.82f)
+                else colorScheme.surfaceContainerLow
+            ),
+        shape = panelShape,
+        color = androidx.compose.ui.graphics.Color.Transparent,
+        contentColor = colorScheme.onSurface,
     ) {
         Column(
             modifier = Modifier
@@ -340,6 +361,9 @@ internal fun ChatAttachPanelMiuix(
     // Phase 2f：附件面板没有自己的底色容器（直接铺在页面背景上），这里给面板内玻璃 Tab 建独立采样源：
     // 只录制 Tab 所在区域的页面底色，避免采样到页面录制层里 Tab 自己的上一帧（反馈叠亮）。
     val panelBackdrop = rememberPageBackdrop(LocalEnableBlur.current)
+    val custom = LocalChatCustomization.current
+    val panelBlurBackdrop = if (custom.panelProgressiveBlur) LocalChatComposerBackdrop.current else null
+    val attachPanelShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
 
     Column(
         modifier = Modifier
@@ -347,6 +371,21 @@ internal fun ChatAttachPanelMiuix(
             // 高度 = max(IME 高度, 下限)：与表情面板/键盘位同高互换；顶部贴住输入栏
             //（不padding）。底部 space 含导航栏高度，内容不沉入手势条区域。
             .height(maxOf(imeHeight, ChatEmojiPanelHeight))
+            .clip(attachPanelShape)
+            .then(
+                if (panelBlurBackdrop != null) {
+                    Modifier.progressiveTextureBlur(
+                        backdrop = panelBlurBackdrop,
+                        shape = attachPanelShape,
+                        blurRadius = 25f,
+                        gradient = ProgressiveBlur.Bottom,
+                    )
+                } else Modifier
+            )
+            .background(
+                if (panelBlurBackdrop != null) colorScheme.surface.copy(alpha = 0.80f)
+                else androidx.compose.ui.graphics.Color.Transparent
+            )
             .padding(
                 start = 16.dp,
                 end = 16.dp,

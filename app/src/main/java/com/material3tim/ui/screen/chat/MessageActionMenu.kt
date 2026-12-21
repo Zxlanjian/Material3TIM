@@ -79,6 +79,7 @@ internal fun visibleMessageMenuActions(
     canRecallOthers: Boolean = false,
     canAtSender: Boolean = false,
     canAddToFavorite: Boolean = false,
+    hiddenActions: Set<String> = emptySet(),
 ): List<MessageMenuAction> {
     val withinRecallWindow = message.chatRecordMsgId != 0L &&
         message.timestampMs > 0L &&
@@ -90,6 +91,7 @@ internal fun visibleMessageMenuActions(
     val addToFavoriteVisible = canAddToFavorite &&
         (message.type == ChatMessageType.IMAGE || message.isEmojiImage)
     return MessageMenuAction.entries.filter { action ->
+        if (action.name in hiddenActions) return@filter false
         when (action) {
             MessageMenuAction.RECALL -> recallVisible
             MessageMenuAction.AT_SENDER -> atSenderVisible
@@ -136,8 +138,27 @@ internal fun BubbleActionMenuHost(
     val haptic = LocalHapticFeedback.current
     // 按消息状态过滤可见动作（如「撤回」只在这条消息可撤回时出现）；show 变化时重算，
     // 保证每次打开菜单都用当前时间判断 2 分钟撤回时限。
-    val menuActions = remember(message, show, canRecallOthers, canAtSender, canAddToFavorite) {
-        visibleMessageMenuActions(message, canRecallOthers, canAtSender, canAddToFavorite)
+    val custom = LocalChatCustomization.current
+    val effectiveHiddenActions = if (custom.messageMenuCustomEnabled) {
+        custom.hiddenMenuActions
+    } else {
+        emptySet()
+    }
+    val menuActions = remember(
+        message,
+        show,
+        canRecallOthers,
+        canAtSender,
+        canAddToFavorite,
+        effectiveHiddenActions,
+    ) {
+        visibleMessageMenuActions(
+            message,
+            canRecallOthers,
+            canAtSender,
+            canAddToFavorite,
+            hiddenActions = effectiveHiddenActions,
+        )
     }
     val viewConfiguration = LocalViewConfiguration.current
     Box(

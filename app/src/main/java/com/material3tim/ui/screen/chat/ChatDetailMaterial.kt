@@ -7,6 +7,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.Lifecycle
 import com.material3tim.ui.component.rememberCachedLocalImage
+import com.material3tim.ui.component.miuix.glass.rememberPageBackdrop
+import com.material3tim.ui.theme.LocalEnableBlur
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -341,6 +344,9 @@ internal fun ChatDetailMaterial(
 ) {
     val context = LocalContext.current
     val groupedMessages = remember(messages) { groupChatMessages(messages) }
+    val enableBlur = LocalEnableBlur.current
+    val chatCustom = LocalChatCustomization.current
+    val composerBackdrop = rememberPageBackdrop(enableBlur && chatCustom.panelProgressiveBlur)
     // 聊天页是否处于导航栈顶层：不在顶层（聊天记录/图片/资料页）时禁止记录滚动锚点、
     // 也禁止新消息自动滚动，否则隐藏期间的位置漂移会污染返回后的恢复锚点。
     val chatNavigator = LocalNavigator.current
@@ -779,6 +785,7 @@ internal fun ChatDetailMaterial(
     )
 
     CompositionLocalProvider(
+        LocalChatComposerBackdrop provides composerBackdrop,
         LocalMessageMenuAction provides { action, menuMessage ->
             if (action == MessageMenuAction.ADD_TO_FAVORITE) {
                 // 添加到表情：IO 由页面处理并 Toast 反馈。
@@ -855,7 +862,16 @@ internal fun ChatDetailMaterial(
                             .fillMaxSize()
                             // 列表视口底 = 占位 - nav：冷态视口铺满到屏幕底（消息从手势条区域
                             // 滚过、被压暗带罩出渐变）；键盘态 = 老公式 kbd-nav；面板态 = slot-nav。
-                            .offset { IntOffset(0, -(occupantPx() - navBottomPx)) },
+                            .offset { IntOffset(0, -(occupantPx() - navBottomPx)) }
+                            .then(
+                                if (composerBackdrop != null) {
+                                    Modifier
+                                        .layerBackdrop(composerBackdrop)
+                                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                                } else {
+                                    Modifier
+                                },
+                            ),
                         isRefreshing = isLoadingOlder,
                         onRefresh = {
                             if (!latestLoadingForRefresh.value) {
@@ -1384,6 +1400,16 @@ private fun MessageRowMaterial(
                 } else {
                     message.senderName
                 }
+                val senderCustom = LocalChatCustomization.current
+                val senderBaseStyle = MaterialTheme.typography.labelSmall
+                val senderStyle = if (senderCustom.senderNameStyleEnabled) {
+                    senderBaseStyle.copy(
+                        fontSize = senderBaseStyle.fontSize * senderCustom.senderNameScale.coerceIn(0.8f, 1.6f),
+                        fontWeight = if (senderCustom.senderNameBold) FontWeight.Bold else senderBaseStyle.fontWeight,
+                    )
+                } else {
+                    senderBaseStyle
+                }
                 Row(
                     modifier = if (isMe) {
                         Modifier.padding(end = 4.dp, bottom = 2.dp)
@@ -1398,7 +1424,7 @@ private fun MessageRowMaterial(
                     }
                     Text(
                         text = senderText,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = senderStyle,
                         color = colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1615,7 +1641,7 @@ private fun ChatAvatarSlotMaterial(
 @Composable
 private fun MessageMetaMaterial(message: ChatMessage, plusOne: Boolean = false) {
     val colorScheme = MaterialTheme.colorScheme
-    val timeLabel = message.timeLabel
+    val timeLabel = if (LocalChatCustomization.current.showMessageTime) message.timeLabel else ""
     if (timeLabel.isEmpty() && !plusOne) return
     Row(
         modifier = Modifier.padding(
@@ -1668,8 +1694,24 @@ private fun ChatBubbleMaterial(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val isMe = message.isMe
-    val container = if (isMe) colorScheme.primary else colorScheme.surfaceContainerHighest
-    val content = if (isMe) colorScheme.onPrimary else colorScheme.onSurface
+    val custom = LocalChatCustomization.current
+    val customColor = if (custom.bubbleColorEnabled) {
+        if (isMe) custom.myBubbleColor else custom.otherBubbleColor
+    } else 0
+    val container = if (customColor != 0) {
+        Color(customColor)
+    } else if (isMe) {
+        colorScheme.primary
+    } else {
+        colorScheme.surfaceContainerHighest
+    }
+    val content = if (customColor != 0) {
+        bubbleContentColorFor(Color(customColor))
+    } else if (isMe) {
+        colorScheme.onPrimary
+    } else {
+        colorScheme.onSurface
+    }
     if (message.parts.isNotEmpty()) {
         // 多元素消息（文本+表情+图片混排）：按 parts 顺序渲染，避免只显示第一个元素丢图。
         MultiPartBubbleMaterial(message, container, content, position)
@@ -1790,8 +1832,9 @@ private fun TextBubbleMaterial(
     content: Color,
     position: ChatBubblePosition,
 ) {
+    val messageBodyStyle = customMessageTextStyle(MaterialTheme.typography.bodyLarge)
     Surface(
-        shape = chatBubbleShape(position, message.isMe),
+        shape = chatBubbleShapeFor(position, message.isMe),
         color = container,
         contentColor = content,
     ) {
@@ -1840,7 +1883,7 @@ private fun TextBubbleMaterial(
                         divider = content.copy(alpha = 0.25f),
                         heading = content,
                     ),
-                    bodyStyle = MaterialTheme.typography.bodyLarge.copy(color = content),
+                    bodyStyle = messageBodyStyle.copy(color = content),
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
                     onText = { text, style, modifier ->
                         Text(text = text, style = style, modifier = modifier)
@@ -1909,7 +1952,7 @@ private fun TextBubbleMaterial(
                         message.content,
                         if (message.isMe) content else MaterialTheme.colorScheme.primary,
                     ),
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = messageBodyStyle,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
                 )
             }
@@ -1992,7 +2035,7 @@ private fun InlinePartsBubbleMaterial(
         }.toMap()
     }
     Surface(
-        shape = chatBubbleShape(position, message.isMe),
+        shape = chatBubbleShapeFor(position, message.isMe),
         color = container,
         contentColor = content,
     ) {
@@ -2002,7 +2045,7 @@ private fun InlinePartsBubbleMaterial(
             Text(
                 text = annotated,
                 inlineContent = inlineContent,
-                style = MaterialTheme.typography.bodyLarge,
+                style = customMessageTextStyle(MaterialTheme.typography.bodyLarge),
                 color = content,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
             )
@@ -2038,7 +2081,7 @@ private fun MultiPartBubbleMaterial(
         return
     }
     Surface(
-        shape = chatBubbleShape(position, message.isMe),
+        shape = chatBubbleShapeFor(position, message.isMe),
         color = container,
         contentColor = content,
     ) {
@@ -2056,7 +2099,7 @@ private fun MultiPartBubbleMaterial(
                                 part.text,
                                 if (message.isMe) content else colorScheme.primary,
                             ),
-                            style = MaterialTheme.typography.bodyLarge,
+                            style = customMessageTextStyle(MaterialTheme.typography.bodyLarge),
                             color = content,
                         )
                         ChatPartKind.IMAGE -> {
@@ -2174,7 +2217,7 @@ private fun ImageBubbleMaterial(message: ChatMessage, position: ChatBubblePositi
         modifier = Modifier
             .width(220.dp)
             .height((220f / ratio).dp)
-            .clip(chatBubbleShape(position, message.isMe))
+            .clip(chatBubbleShapeFor(position, message.isMe))
             .background(gradient)
             .clickable {
                 message.imagePath?.let {
@@ -2292,7 +2335,7 @@ private fun FileBubbleMaterial(
     val downloaded = !message.mediaPath.isNullOrBlank() && File(message.mediaPath).isFile
     Surface(
         onClick = onClick,
-        shape = chatBubbleShape(position, message.isMe),
+        shape = chatBubbleShapeFor(position, message.isMe),
         color = container,
         contentColor = content,
     ) {
@@ -2453,7 +2496,7 @@ private fun CallBubbleMaterial(
     position: ChatBubblePosition,
 ) {
     Surface(
-        shape = chatBubbleShape(position, message.isMe),
+        shape = chatBubbleShapeFor(position, message.isMe),
         color = container,
         contentColor = content,
     ) {
@@ -2507,7 +2550,7 @@ private fun VoiceBubbleMaterial(
             }
         },
         modifier = Modifier.widthIn(min = 160.dp),
-        shape = chatBubbleShape(position, message.isMe),
+        shape = chatBubbleShapeFor(position, message.isMe),
         color = container,
         contentColor = content,
     ) {
@@ -2591,7 +2634,7 @@ private fun RedPacketBubbleMaterial(message: ChatMessage, position: ChatBubblePo
     Row(
         modifier = Modifier
             .widthIn(min = 210.dp)
-            .clip(chatBubbleShape(position, message.isMe))
+            .clip(chatBubbleShapeFor(position, message.isMe))
             .background(MaterialTheme.colorScheme.primary)
             .then(
                 if (canOpen) {
@@ -2682,7 +2725,7 @@ private fun LinkBubbleMaterial(
     position: ChatBubblePosition,
 ) {
     Surface(
-        shape = chatBubbleShape(position, message.isMe),
+        shape = chatBubbleShapeFor(position, message.isMe),
         color = container,
         contentColor = content,
     ) {
@@ -2784,6 +2827,7 @@ private fun ChatInputBarMaterial(
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val hideVoice = LocalChatCustomization.current.hideVoiceButton
     // @/面板打开时收键盘 + 清焦点（标准做法），其余 IME 逻辑交给 ChatImeController。
     val attachOpen = composer.panel == ChatPanel.Attach
     val emojiOpen = composer.panel == ChatPanel.Emoji
@@ -2795,7 +2839,7 @@ private fun ChatInputBarMaterial(
     //   但焦点残留的坏状态，语音按钮不该一直藏着。
     // 麦克风收展与键盘位进度硬同步；聚焦且文本非空（发送后键盘被系统收起但焦点
     // 残留的坏状态）时强制保持隐藏。
-    val micHide = if (inputFocused && composer.text.isNotEmpty()) 1f else micHideFraction()
+    val micHide = if (hideVoice) 1f else if (inputFocused && composer.text.isNotEmpty()) 1f else micHideFraction()
     // 固定行高：按布局行数决定输入框高度（1/2/3/4 行各自固定），不随中英文字形高度变化。
     var lineCount by remember { mutableStateOf(1) }
     val submit: () -> Unit = {
@@ -2857,18 +2901,20 @@ private fun ChatInputBarMaterial(
                         .width(46.dp * (1f - micHide))
                         .clipToBounds(),
                 ) {
-                    IconButton(
-                        onClick = onStartVoiceRecord,
-                        modifier = Modifier
-                            .size(46.dp)
-                            .alpha(1f - micHide),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Mic,
-                            contentDescription = stringResource(R.string.chat_voice),
-                            tint = colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp),
-                        )
+                    if (!hideVoice) {
+                        IconButton(
+                            onClick = onStartVoiceRecord,
+                            modifier = Modifier
+                                .size(46.dp)
+                                .alpha(1f - micHide),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Mic,
+                                contentDescription = stringResource(R.string.chat_voice),
+                                tint = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                     }
                 }
                 BasicTextField(
@@ -3216,7 +3262,7 @@ private fun ChatRecordBubbleMaterial(
     val onRecordClick = onChatRecordBubbleClick(message) { route -> navigator.push(route) }
     val count = message.chatRecordCount.coerceAtLeast(message.chatRecordSummary.size)
     Surface(
-        shape = chatBubbleShape(position, message.isMe),
+        shape = chatBubbleShapeFor(position, message.isMe),
         color = container,
         contentColor = content,
         modifier = Modifier
@@ -3479,7 +3525,7 @@ private fun VideoBubbleMaterial(message: ChatMessage, position: ChatBubblePositi
                     80.dp
                 },
             )
-            .clip(chatBubbleShape(position, message.isMe))
+            .clip(chatBubbleShapeFor(position, message.isMe))
             .background(if (bitmap != null) Color.Black else placeholderColor)
             .clickable(onClick = onVideoClick),
         contentAlignment = Alignment.Center,
@@ -3783,15 +3829,18 @@ private fun ChatFabMaterial(onClick: () -> Unit, content: @Composable () -> Unit
 @Composable
 private fun SenderRoleBadgeMaterial(role: GroupMemberRole) {
     val owner = role == GroupMemberRole.OWNER
-    val container = if (owner) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.secondaryContainer
+    val colored = LocalChatCustomization.current.roleBadgeColored
+    val container = when {
+        colored && owner -> Color(0xFFFFD700)
+        colored -> Color(0xFF34C759)
+        owner -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.secondaryContainer
     }
-    val content = if (owner) {
-        MaterialTheme.colorScheme.onPrimary
-    } else {
-        MaterialTheme.colorScheme.onSecondaryContainer
+    val content = when {
+        colored && owner -> Color(0xFF2B2100)
+        colored -> Color.White
+        owner -> MaterialTheme.colorScheme.onPrimary
+        else -> MaterialTheme.colorScheme.onSecondaryContainer
     }
     Surface(
         color = container,

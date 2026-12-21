@@ -22,6 +22,7 @@ fun SettingPager(navigator: Navigator) {
 
     val actions = SettingsScreenActions(
         onOpenTheme = { navigator.push(Route.ColorPalette) },
+        onOpenCustomFeatures = { navigator.push(Route.CustomFeatures) },
         onSetUiModeIndex = { index -> viewModel.setUiMode(uiModeFromIndex(index)) },
         onOpenAbout = { navigator.push(Route.About) },
         onSetDoubleTapPlusOne = { enabled -> viewModel.setDoubleTapPlusOne(enabled) },

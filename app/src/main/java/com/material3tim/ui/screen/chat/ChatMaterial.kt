@@ -43,6 +43,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import com.material3tim.ui.component.material.LocalListItemShapes
+import com.material3tim.ui.component.material.SearchBarInList
+import com.material3tim.ui.component.material.SearchTopBarOnly
+import com.material3tim.data.repository.ChatCustomizationStore
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -57,6 +60,7 @@ import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +79,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.round
@@ -139,6 +144,8 @@ fun ChatPagerMaterial(
     }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val listState = rememberLazyListState()
+    val chatCustom by ChatCustomizationStore.state.collectAsState()
+    val followListSearch = chatCustom.homeSearchFollowList
     // 滑动中把 LiveChats 推送暂存到 ViewModel，停止后再一次性应用：避免可见行在滚动手势帧里重组。
     // isScrollInProgress 在 effect 内用 snapshotFlow 读取，避免组合期直接读滚动状态；
     // 页面 dispose 时复位 false（保证离开首页后推送恢复即时应用）。
@@ -167,7 +174,10 @@ fun ChatPagerMaterial(
         val lastUnreadPosition = unreadChats.indexOfFirst { it.id == lastJumpedChatId }
         val nextChat = unreadChats[(lastUnreadPosition + 1) % unreadChats.size]
         // 两段分组后 LazyColumn 多了标题 item：按「置顶标题/置顶行/全部标题/普通行」重算实际下标。
-        val targetItemIndex = groupedChatItemIndex(chats, nextChat.id)
+        // 搜索栏跟随列表时它是首项，所有下标再 +1。
+        val targetItemIndex = groupedChatItemIndex(chats, nextChat.id).let { idx ->
+            if (idx >= 0) idx + if (followListSearch) 1 else 0 else -1
+        }
         if (targetItemIndex >= 0) {
             lastJumpedChatId = nextChat.id
             // 单次系统动画精确滚到该行并停在列表顶部；新请求重启 LaunchedEffect 会取消上一次滚动。
@@ -227,131 +237,142 @@ fun ChatPagerMaterial(
         homeKeyboardController?.hide()
         navigator.push(Route.ContactDetail(contactId = contact.id))
     }
+    val searchDefaultContent: @Composable BoxScope.(Dp, () -> Unit) -> Unit = { _, _ ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = stringResource(R.string.global_search_idle),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    val searchResultsContent: @Composable BoxScope.(Dp, () -> Unit) -> Unit = { bottomPadding, closeSearch ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = 16.dp + bottomPadding),
+        ) {
+            when (val searchState = globalSearchState) {
+                GlobalSearchUiState.Idle -> Text(
+                    text = stringResource(R.string.global_search_idle),
+                    modifier = Modifier.align(Alignment.Center),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                GlobalSearchUiState.HostOnly -> Text(
+                    text = stringResource(R.string.global_search_host_only),
+                    modifier = Modifier.align(Alignment.Center),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                GlobalSearchUiState.Empty -> Text(
+                    text = stringResource(R.string.global_search_empty),
+                    modifier = Modifier.align(Alignment.Center),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                // M3E Expressive loading（形状变化），不要用旧 MD3 圆形转圈。
+                GlobalSearchUiState.Loading -> ContainedLoadingIndicator(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(48.dp),
+                )
+                GlobalSearchUiState.Failed -> Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = stringResource(R.string.global_search_failed),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(
+                        onClick = { globalSearchRetryTick += 1 },
+                    ) {
+                        Text(stringResource(R.string.global_search_retry))
+                    }
+                }
+                is GlobalSearchUiState.Results -> GlobalSearchResultsMaterial(
+                    result = searchState.result,
+                    onOpenMessage = { message ->
+                        closeSearch()
+                        onOpenSearchMessage(message)
+                    },
+                    onOpenContact = { contact ->
+                        closeSearch()
+                        onOpenSearchContact(contact)
+                    },
+                    onOpenGroup = { group ->
+                        closeSearch()
+                        homeKeyboardController?.hide()
+                        navigator.push(Route.ChatDetail(chatId = group.id))
+                    },
+                )
+            }
+        }
+    }
+    val homePlusActions: @Composable () -> Unit = {
+        Box(
+            modifier = Modifier.trackPressPosition { plusMenuAnchor = it.round() },
+        ) {
+            IconButton(onClick = { plusMenuExpanded = true }) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = stringResource(R.string.chat_new_chat),
+                )
+            }
+            OffsetAnchoredExpressiveMenu(
+                expanded = plusMenuExpanded,
+                onDismissRequest = { plusMenuExpanded = false },
+                anchorOffset = plusMenuAnchor,
+            ) {
+                HomePlusMenu.entries.forEachIndexed { index, entry ->
+                    DropdownMenuItem(
+                        text = { Text(stringResource(entry.labelRes)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = entry.icon,
+                                contentDescription = null,
+                                modifier = Modifier.size(MenuDefaults.LeadingIconSize),
+                            )
+                        },
+                        onClick = {
+                            plusMenuExpanded = false
+                            when (entry) {
+                                HomePlusMenu.CreateGroup -> actions.onCreateGroup()
+                                HomePlusMenu.AddFriendGroup -> actions.onAddFriend()
+                                HomePlusMenu.Scan -> actions.onScan()
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
 
     ExpressiveScaffold(
         topBar = {
-            // 还原为联系人页同款 SearchAppBar：LargeFlexible 标题 + 胶囊搜索栏 + 展开层。
-            SearchAppBar(
-                snackbarHostState = snackbarHostState,
-                title = { Text(stringResource(R.string.chats)) },
-                searchText = globalSearchKeyword,
-                onSearchTextChange = { globalSearchKeyword = it },
-                onClearClick = { globalSearchKeyword = "" },
-                actions = {
-                    Box(
-                        modifier = Modifier.trackPressPosition { plusMenuAnchor = it.round() },
-                    ) {
-                        IconButton(onClick = { plusMenuExpanded = true }) {
-                            Icon(
-                                imageVector = Icons.Filled.Add,
-                                contentDescription = stringResource(R.string.chat_new_chat),
-                            )
-                        }
-                        OffsetAnchoredExpressiveMenu(
-                            expanded = plusMenuExpanded,
-                            onDismissRequest = { plusMenuExpanded = false },
-                            anchorOffset = plusMenuAnchor,
-                        ) {
-                            HomePlusMenu.entries.forEachIndexed { index, entry ->
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(entry.labelRes)) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = entry.icon,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(MenuDefaults.LeadingIconSize),
-                                        )
-                                    },
-                                    onClick = {
-                                        plusMenuExpanded = false
-                                        when (entry) {
-                                            HomePlusMenu.CreateGroup -> actions.onCreateGroup()
-                                            HomePlusMenu.AddFriendGroup -> actions.onAddFriend()
-                                            HomePlusMenu.Scan -> actions.onScan()
-                                        }
-                                    },
-                                )
-                            }
-                        }
-                    }
-                },
-                scrollBehavior = scrollBehavior,
-                defaultContent = { _, _ ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(bottom = 16.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.global_search_idle),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                },
-                alwaysCollapsedTopBar = true,
-                searchContent = { bottomPadding, closeSearch ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(bottom = 16.dp + bottomPadding),
-                    ) {
-                        when (val searchState = globalSearchState) {
-                            GlobalSearchUiState.Idle -> Text(
-                                text = stringResource(R.string.global_search_idle),
-                                modifier = Modifier.align(Alignment.Center),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            GlobalSearchUiState.HostOnly -> Text(
-                                text = stringResource(R.string.global_search_host_only),
-                                modifier = Modifier.align(Alignment.Center),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            GlobalSearchUiState.Empty -> Text(
-                                text = stringResource(R.string.global_search_empty),
-                                modifier = Modifier.align(Alignment.Center),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            // M3E Expressive loading（形状变化），不要用旧 MD3 圆形转圈。
-                            GlobalSearchUiState.Loading -> ContainedLoadingIndicator(
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .size(48.dp),
-                            )
-                            GlobalSearchUiState.Failed -> Column(
-                                modifier = Modifier.align(Alignment.Center),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.global_search_failed),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                TextButton(
-                                    onClick = { globalSearchRetryTick += 1 },
-                                ) {
-                                    Text(stringResource(R.string.global_search_retry))
-                                }
-                            }
-                            is GlobalSearchUiState.Results -> GlobalSearchResultsMaterial(
-                                result = searchState.result,
-                                onOpenMessage = { message ->
-                                    closeSearch()
-                                    onOpenSearchMessage(message)
-                                },
-                                onOpenContact = { contact ->
-                                    closeSearch()
-                                    onOpenSearchContact(contact)
-                                },
-                                onOpenGroup = { group ->
-                                    closeSearch()
-                                    homeKeyboardController?.hide()
-                                    navigator.push(Route.ChatDetail(chatId = group.id))
-                                },
-                            )
-                        }
-                    }
-                },
-            )
+            if (followListSearch) {
+                // 搜索栏移入列表首项后，顶栏只保留标题与加号菜单。
+                SearchTopBarOnly(
+                    title = { Text(stringResource(R.string.chats)) },
+                    actions = homePlusActions,
+                )
+            } else {
+                // 还原为联系人页同款 SearchAppBar：LargeFlexible 标题 + 胶囊搜索栏 + 展开层。
+                SearchAppBar(
+                    snackbarHostState = snackbarHostState,
+                    title = { Text(stringResource(R.string.chats)) },
+                    searchText = globalSearchKeyword,
+                    onSearchTextChange = { globalSearchKeyword = it },
+                    onClearClick = { globalSearchKeyword = "" },
+                    actions = homePlusActions,
+                    scrollBehavior = scrollBehavior,
+                    defaultContent = searchDefaultContent,
+                    alwaysCollapsedTopBar = true,
+                    searchContent = searchResultsContent,
+                )
+            }
         },
         snackbarHost = { SnackBarHost(hostState = snackbarHostState) },
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
@@ -397,6 +418,19 @@ fun ChatPagerMaterial(
                     bottom = 16.dp + bottomInnerPadding,
                 ),
             ) {
+                if (followListSearch) {
+                    // 搜索栏作为列表首项：跟随消息卡片顶部一起上下滑动，不再固定顶栏。
+                    item(key = "home_search_bar") {
+                        SearchBarInList(
+                            searchText = globalSearchKeyword,
+                            onSearchTextChange = { globalSearchKeyword = it },
+                            onClearClick = { globalSearchKeyword = "" },
+                            snackbarHostState = snackbarHostState,
+                            defaultContent = searchDefaultContent,
+                            searchContent = searchResultsContent,
+                        )
+                    }
+                }
                 // 置顶会话 / 全部会话两段：标题样式与 SegmentedColumn(title=...) 一致；
                 // 行仍用 LazyColumn items + SegmentedItem（保持懒加载/稳定 key/分组形状）。
                 if (pinnedChats.isNotEmpty()) {
@@ -507,6 +541,21 @@ internal fun ChatListRowMaterial(
     onClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val listCustom by ChatCustomizationStore.state.collectAsState()
+    val hasUnread = chat.unreadCount > 0
+    val mutedTone = chat.isMuted && listCustom.mutedConversationTextTone
+    val titleColor = if (mutedTone) {
+        if (hasUnread) colorScheme.onSurface.copy(alpha = 0.86f)
+        else colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+    } else {
+        colorScheme.onSurface
+    }
+    val supportingColor = if (mutedTone) {
+        if (hasUnread) colorScheme.onSurfaceVariant.copy(alpha = 0.90f)
+        else colorScheme.onSurfaceVariant.copy(alpha = 0.50f)
+    } else {
+        colorScheme.onSurfaceVariant
+    }
     // 摘要前可能带提醒标签（如 [有人@我]）：标签用主题红色，其余保持 secondary 文字色。
     val summary = chatSummaryAnnotated(chat, tagColor = colorScheme.error)
 
@@ -540,6 +589,7 @@ internal fun ChatListRowMaterial(
                         text = chat.name,
                         // 长标题用省略号截断（跑马灯已移除，避免持续 layout/动画开销）。
                         modifier = Modifier.weight(1f, fill = false),
+                        color = titleColor,
                         fontWeight = if (chat.unreadCount > 0) FontWeight.SemiBold else FontWeight.Medium,
                         maxLines = 1,
                         softWrap = false,
@@ -560,6 +610,7 @@ internal fun ChatListRowMaterial(
                 Text(
                     text = summary,
                     inlineContent = chatPreviewInlineContent(chat, size = 15.sp),
+                    color = supportingColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -588,18 +639,19 @@ internal fun ChatListRowMaterial(
                         }
                         if (chat.unreadCount > 0) {
                             val mutedUnread = chat.isMuted
+                            val blueMutedBadge = mutedUnread && listCustom.mutedBadgeMiuixBlue
                             Badge(
-                                // 免打扰未读：用配色方案里的 secondaryContainer 而不是低对比的
-                                // surfaceVariant；在会话卡片底色上更亮、仍与正常未读（primary）区分。
-                                containerColor = if (mutedUnread) {
-                                    colorScheme.secondaryContainer
-                                } else {
-                                    colorScheme.primary
+                                // 免打扰未读：开启自定义时改用 MIUIX 蓝（#3482FF）；
+                                // 否则沿用配色方案里的 secondaryContainer，与正常未读（primary）区分。
+                                containerColor = when {
+                                    blueMutedBadge -> androidx.compose.ui.graphics.Color(0xFF3482FF)
+                                    mutedUnread -> colorScheme.secondaryContainer
+                                    else -> colorScheme.primary
                                 },
-                                contentColor = if (mutedUnread) {
-                                    colorScheme.onSecondaryContainer
-                                } else {
-                                    colorScheme.onPrimary
+                                contentColor = when {
+                                    blueMutedBadge -> androidx.compose.ui.graphics.Color.White
+                                    mutedUnread -> colorScheme.onSecondaryContainer
+                                    else -> colorScheme.onPrimary
                                 },
                             ) {
                                 Text(text = unreadBadgeText(chat.unreadCount))

@@ -1384,6 +1384,10 @@ private fun MessageRowMiuix(
                 } else {
                     message.senderName
                 }
+                val senderCustom = LocalChatCustomization.current
+                val senderFontSize = if (senderCustom.senderNameStyleEnabled) {
+                    11f * senderCustom.senderNameScale.coerceIn(0.8f, 1.6f)
+                } else 11f
                 Row(
                     modifier = if (isMe) {
                         Modifier.padding(end = 4.dp, bottom = 2.dp)
@@ -1398,7 +1402,10 @@ private fun MessageRowMiuix(
                     }
                     Text(
                         text = senderText,
-                        fontSize = 11.sp,
+                        fontSize = senderFontSize.sp,
+                        fontWeight = if (senderCustom.senderNameStyleEnabled) {
+                            if (senderCustom.senderNameBold) FontWeight.Bold else null
+                        } else null,
                         color = colorScheme.onSurfaceVariantSummary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1616,7 +1623,7 @@ private fun ChatAvatarSlotMiuix(
 /** 分组最后一条下方的时间（+1 本地反馈标记并排显示）。 */
 @Composable
 private fun MessageMetaMiuix(message: ChatMessage, plusOne: Boolean = false) {
-    val timeLabel = message.timeLabel
+    val timeLabel = if (LocalChatCustomization.current.showMessageTime) message.timeLabel else ""
     if (timeLabel.isEmpty() && !plusOne) return
     Row(
         modifier = Modifier.padding(
@@ -1669,8 +1676,24 @@ private fun ChatBubbleMiuix(
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
 ) {
     val isMe = message.isMe
-    val container = if (isMe) colorScheme.primary else colorScheme.surfaceContainerHigh
-    val content = if (isMe) colorScheme.onPrimary else colorScheme.onSurface
+    val custom = LocalChatCustomization.current
+    val customColor = if (custom.bubbleColorEnabled) {
+        if (isMe) custom.myBubbleColor else custom.otherBubbleColor
+    } else 0
+    val container = if (customColor != 0) {
+        Color(customColor)
+    } else if (isMe) {
+        colorScheme.primary
+    } else {
+        colorScheme.surfaceContainerHigh
+    }
+    val content = if (customColor != 0) {
+        bubbleContentColorFor(Color(customColor))
+    } else if (isMe) {
+        colorScheme.onPrimary
+    } else {
+        colorScheme.onSurface
+    }
     if (message.parts.isNotEmpty()) {
         // 多元素消息（文本+表情+图片混排）：按 parts 顺序渲染，避免只显示第一个元素丢图。
         MultiPartBubbleMiuix(message, container, content, position)
@@ -1780,7 +1803,7 @@ private fun TextBubbleMiuix(
 ) {
     Box(
         modifier = Modifier
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatMiuixBubbleShapeFor())
             .background(container)
             .padding(horizontal = 14.dp, vertical = 9.dp),
     ) {
@@ -1831,7 +1854,8 @@ private fun TextBubbleMiuix(
                             heading = content,
                         ),
                         bodyStyle = androidx.compose.ui.text.TextStyle(
-                            fontSize = 15.sp,
+                            fontSize = customMessageFontSize(15f),
+                            fontWeight = customMessageFontWeight(),
                             color = content,
                         ),
                         onText = { text, style, modifier ->
@@ -1898,7 +1922,8 @@ private fun TextBubbleMiuix(
                         message.content,
                         if (message.isMe) content else colorScheme.primary,
                     ),
-                    fontSize = 15.sp,
+                    fontSize = customMessageFontSize(15f),
+                    fontWeight = customMessageFontWeight(),
                     color = content,
                 )
             }
@@ -1981,15 +2006,16 @@ private fun InlinePartsBubbleMiuix(
     }
     Row(
         modifier = Modifier
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatMiuixBubbleShapeFor())
             .background(container)
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         androidx.compose.material3.Text(
             text = annotated,
             inlineContent = inlineContent,
-            fontSize = 15.sp,
-            lineHeight = 20.sp,
+            fontSize = customMessageFontSize(15f),
+            lineHeight = customMessageFontSize(20f),
+            fontWeight = customMessageFontWeight(),
             color = content,
         )
     }
@@ -2028,7 +2054,7 @@ private fun MultiPartBubbleMiuix(
     ) {
         Column(
             modifier = Modifier
-                .clip(ChatMiuixBubbleShape)
+                .clip(chatMiuixBubbleShapeFor())
                 .background(container)
                 .padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -2040,7 +2066,8 @@ private fun MultiPartBubbleMiuix(
                             part.text,
                             if (message.isMe) content else colorScheme.primary,
                         ),
-                        fontSize = 15.sp,
+                        fontSize = customMessageFontSize(15f),
+                        fontWeight = customMessageFontWeight(),
                         color = content,
                     )
                     ChatPartKind.IMAGE -> {
@@ -2158,7 +2185,7 @@ private fun ImageBubbleMiuix(message: ChatMessage, position: ChatBubblePosition)
         modifier = Modifier
             .width(220.dp)
             .height((220f / ratio).dp)
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatMiuixBubbleShapeFor())
             .background(gradient)
             .clickable {
                 message.imagePath?.let {
@@ -2275,7 +2302,7 @@ private fun FileBubbleMiuix(
     val downloaded = !message.mediaPath.isNullOrBlank() && File(message.mediaPath).isFile
     Row(
         modifier = Modifier
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatMiuixBubbleShapeFor())
             .clickable(onClick = onClick)
             .background(container)
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -2428,7 +2455,7 @@ private fun CallBubbleMiuix(
 ) {
     Row(
         modifier = Modifier
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatMiuixBubbleShapeFor())
             .background(container)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2468,7 +2495,7 @@ private fun VoiceBubbleMiuix(
     val progress = VoicePlaybackController.progressFor(message.id)
     Row(
         modifier = Modifier
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatMiuixBubbleShapeFor())
             .clickable {
                 // 宿主播放是异步的：参数/文件问题同步返回 false；播放失败走回调 Toast。
                 if (!VoicePlaybackController.toggle(message) {
@@ -2557,7 +2584,7 @@ private fun RedPacketBubbleMiuix(message: ChatMessage, position: ChatBubblePosit
     Row(
         modifier = Modifier
             .widthIn(min = 210.dp)
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatMiuixBubbleShapeFor())
             .background(colorScheme.primary)
             .then(
                 if (canOpen) {
@@ -2648,7 +2675,7 @@ private fun LinkBubbleMiuix(
 ) {
     Row(
         modifier = Modifier
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatMiuixBubbleShapeFor())
             .background(container)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2752,6 +2779,7 @@ private fun ChatInputBarMiuix(
     // 有消息列表采样源就是玻璃；关闭模糊/无 runtime shader 时组件自动回退纯色填充。
     val glassBackdrop = LocalChatComposerBackdrop.current
     val glassMode = glassBackdrop != null
+    val hideVoice = LocalChatCustomization.current.hideVoiceButton
     val buttonMaterial = GlassTopAppBarDefaults.buttonMaterial()
     val buttonStroke = GlassTopAppBarDefaults.buttonStroke()
     // 固定行高：按布局行数决定输入框高度（1/2/3/4 行各自固定），不随中英文字形高度变化。
@@ -2786,6 +2814,7 @@ private fun ChatInputBarMiuix(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         // 左侧：语音按钮（与 QQ/TIM 一致：语音在左、加号在右），顶栏同款玻璃圆钮。
+        if (!hideVoice) {
         if (glassMode) {
             GlassIconButton(
                 onClick = onStartVoiceRecord,
@@ -2808,6 +2837,7 @@ private fun ChatInputBarMiuix(
                     modifier = Modifier.size(22.dp),
                 )
             }
+        }
         }
         Row(
             modifier = Modifier
@@ -3023,7 +3053,7 @@ private fun ChatRecordBubbleMiuix(
     Column(
         modifier = Modifier
             .widthIn(max = 252.dp)
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatMiuixBubbleShapeFor())
             .background(container)
             .clickable(onClick = onRecordClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -3225,7 +3255,7 @@ private fun VideoBubbleMiuix(message: ChatMessage, position: ChatBubblePosition)
                     80.dp
                 },
             )
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatMiuixBubbleShapeFor())
             .background(if (bitmap != null) Color.Black else placeholderColor)
             .clickable(onClick = onVideoClick),
         contentAlignment = Alignment.Center,
@@ -3709,8 +3739,19 @@ private fun ForwardMenuMiuix(
 @Composable
 private fun SenderRoleBadgeMiuix(role: GroupMemberRole) {
     val owner = role == GroupMemberRole.OWNER
-    val container = if (owner) colorScheme.primary else colorScheme.secondaryContainer
-    val content = if (owner) colorScheme.onPrimary else colorScheme.onSecondaryContainer
+    val colored = LocalChatCustomization.current.roleBadgeColored
+    val container = when {
+        colored && owner -> Color(0xFFFFD700)
+        colored -> Color(0xFF34C759)
+        owner -> colorScheme.primary
+        else -> colorScheme.secondaryContainer
+    }
+    val content = when {
+        colored && owner -> Color(0xFF2B2100)
+        colored -> Color.White
+        owner -> colorScheme.onPrimary
+        else -> colorScheme.onSecondaryContainer
+    }
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(4.dp))
