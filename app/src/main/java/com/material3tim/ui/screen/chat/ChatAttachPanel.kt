@@ -81,7 +81,9 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.TabRowDefaults
+import top.yukonga.miuix.kmp.blur.ProgressiveBlur
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.basic.TabRowWithContour
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
@@ -171,10 +173,7 @@ internal fun ChatAttachPanelMaterial(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val custom = LocalChatCustomization.current
-    // 统一渐进模糊：面板已并入输入栏的统一玻璃块，自身不再画模糊/底色/顶部圆角与顶缝。
-    val unifiedGlass = LocalChatComposerUnifiedGlass.current
     val blurBackdrop = if (custom.panelProgressiveBlur) LocalChatComposerBackdrop.current else null
-    val blurColors = rememberChatComposerBlurColors(colorScheme.surfaceContainerLow)
     val panelShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     // 相机单击：弹出「拍照 / 录像」气泡菜单（锚点=点击位置），不直接拉起相机。
     var cameraMenuVisible by remember { mutableStateOf(false) }
@@ -184,27 +183,23 @@ internal fun ChatAttachPanelMaterial(
         // 新 ChatComposerPanel 会按该自然高度测量面板槽位/输入栏键盘位。
         modifier = Modifier
             .fillMaxWidth()
+            .padding(top = 8.dp)
+            .clip(panelShape)
             .then(
-                if (unifiedGlass) {
-                    Modifier
-                } else {
-                    Modifier
-                        .padding(top = 8.dp)
-                        .clip(panelShape)
-                        .then(
-                            if (blurBackdrop != null) {
-                                Modifier.chatComposerProgressiveBlur(
-                                    backdrop = blurBackdrop,
-                                    shape = panelShape,
-                                    colors = blurColors,
-                                )
-                            } else {
-                                Modifier.background(colorScheme.surfaceContainerLow)
-                            }
-                        )
-                }
+                if (blurBackdrop != null) {
+                    Modifier.progressiveTextureBlur(
+                        backdrop = blurBackdrop,
+                        shape = panelShape,
+                        blurRadius = 25f,
+                        gradient = ProgressiveBlur.Bottom,
+                    )
+                } else Modifier
+            )
+            .background(
+                if (blurBackdrop != null) colorScheme.surfaceContainerLow.copy(alpha = 0.30f)
+                else colorScheme.surfaceContainerLow
             ),
-        shape = if (unifiedGlass) androidx.compose.ui.graphics.RectangleShape else panelShape,
+        shape = panelShape,
         color = androidx.compose.ui.graphics.Color.Transparent,
         contentColor = colorScheme.onSurface,
     ) {
@@ -365,14 +360,8 @@ internal fun ChatAttachPanelMiuix(
 
     // Phase 2f：附件面板内玻璃 Tab 采样聊天列表 backdrop（不再绘制独立不透明面板底色）。
     val custom = LocalChatCustomization.current
-    // 统一渐进模糊：面板已并入输入栏的统一玻璃块，自身不再画模糊/底色/顶部圆角，
-    // 底部分页 Tab 回退普通 TabRowWithContour。
-    val unifiedGlass = LocalChatComposerUnifiedGlass.current
-    val panelBlurBackdrop = if (!unifiedGlass && custom.panelProgressiveBlur) {
-        LocalChatComposerBackdrop.current
-    } else null
+    val panelBlurBackdrop = if (custom.panelProgressiveBlur) LocalChatComposerBackdrop.current else null
     val panelBackdrop = panelBlurBackdrop
-    val blurColors = rememberChatComposerBlurColors(colorScheme.surface)
     val attachPanelShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
 
     Column(
@@ -381,24 +370,20 @@ internal fun ChatAttachPanelMiuix(
             // 高度 = max(IME 高度, 下限)：与表情面板/键盘位同高互换；顶部贴住输入栏
             //（不padding）。底部 space 含导航栏高度，内容不沉入手势条区域。
             .height(maxOf(imeHeight, ChatEmojiPanelHeight))
+            .clip(attachPanelShape)
             .then(
-                if (unifiedGlass) {
-                    Modifier
-                } else {
-                    Modifier
-                        .clip(attachPanelShape)
-                        .then(
-                            if (panelBlurBackdrop != null) {
-                                Modifier.chatComposerProgressiveBlur(
-                                    backdrop = panelBlurBackdrop,
-                                    shape = attachPanelShape,
-                                    colors = blurColors,
-                                )
-                            } else {
-                                Modifier.background(androidx.compose.ui.graphics.Color.Transparent)
-                            }
-                        )
-                }
+                if (panelBlurBackdrop != null) {
+                    Modifier.progressiveTextureBlur(
+                        backdrop = panelBlurBackdrop,
+                        shape = attachPanelShape,
+                        blurRadius = 25f,
+                        gradient = ProgressiveBlur.Bottom,
+                    )
+                } else Modifier
+            )
+            .background(
+                if (panelBlurBackdrop != null) colorScheme.surface.copy(alpha = 0.28f)
+                else androidx.compose.ui.graphics.Color.Transparent
             )
             .padding(
                 start = 16.dp,
