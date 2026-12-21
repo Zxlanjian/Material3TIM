@@ -54,6 +54,7 @@ import com.material3tim.ui.component.miuix.hyper.groupedCardItems
 import com.material3tim.ui.navigation3.Navigator
 import com.material3tim.ui.navigation3.Route
 import com.material3tim.ui.theme.LocalEnableBlur
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
@@ -127,6 +128,61 @@ fun ProfileMiuix(
                             .padding(top = 12.dp),
                     )
                 }
+                // 真实资料字段（宿主由 loadSelfProfile 填充；取不到显示「未设置」）。
+                val notSet = stringResource(R.string.contact_not_set)
+                val genderText = when (profile.gender) {
+                    1 -> stringResource(R.string.gender_male)
+                    2 -> stringResource(R.string.gender_female)
+                    else -> ""
+                }
+                val ageText = if (profile.age > 0) {
+                    stringResource(R.string.contact_age_years, profile.age)
+                } else {
+                    ""
+                }
+                groupedCardItems(
+                    keyPrefix = "profileInfo",
+                    outerTopPadding = 6.dp,
+                    outerBottomPadding = 6.dp,
+                    items = listOf(
+                        CardItem("qid") {
+                            BasicComponent(
+                                title = stringResource(R.string.contact_qid),
+                                summary = profile.qid.ifBlank { notSet },
+                            )
+                        },
+                        CardItem("gender") {
+                            BasicComponent(
+                                title = stringResource(R.string.edit_profile_gender),
+                                summary = genderText.ifBlank { notSet },
+                            )
+                        },
+                        CardItem("age") {
+                            BasicComponent(
+                                title = stringResource(R.string.contact_age),
+                                summary = ageText.ifBlank { notSet },
+                            )
+                        },
+                        CardItem("region") {
+                            BasicComponent(
+                                title = stringResource(R.string.edit_profile_region),
+                                summary = profile.region.ifBlank { notSet },
+                            )
+                        },
+                        CardItem("phone") {
+                            BasicComponent(
+                                title = stringResource(R.string.contact_phone),
+                                summary = profile.phone.ifBlank { notSet },
+                            )
+                        },
+                        CardItem("email") {
+                            BasicComponent(
+                                title = stringResource(R.string.contact_email),
+                                summary = profile.email.ifBlank { notSet },
+                            )
+                        },
+                    ),
+                )
                 // HyperOS4 分组卡片：快捷入口合并为 squircle 分段卡片。
                 groupedCardItems(
                     keyPrefix = "profileQuick",
