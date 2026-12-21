@@ -195,7 +195,6 @@ fun ChatImageScreen(
     var menuEntry by remember { mutableStateOf<Route.ChatImageEntry?>(null) }
     var menuSavePath by remember { mutableStateOf<String?>(null) }
     var pressOffset by remember { mutableStateOf(IntOffset.Zero) }
-    var pressPosition by remember { mutableStateOf(Offset.Zero) }
 
     // Miuix 玻璃菜单宿主（根级，返回手势优先关菜单）。
     val glassMenu = remember { GlassMenuState() }
@@ -413,7 +412,6 @@ fun ChatImageScreen(
                         onToggleChrome = { chromeVisible = !chromeVisible },
                         onShowChrome = { chromeVisible = true },
                         onLongPress = { position, currentSavePath ->
-                            pressPosition = position
                             pressOffset = IntOffset(position.x.roundToInt(), position.y.roundToInt())
                             menuEntry = entry
                             menuSavePath = currentSavePath
@@ -767,7 +765,8 @@ private fun ChatImagePage(
                     // 0=未锁定，1=纵向（长图滚动），2=横向（交给 Pager）。
                     var axisLocked = 0
                     var totalPan = Offset.Zero
-                    while (true) {
+                    // 长按判定窗口内已抬手：跳过拖动循环，直接进入单击/双击判定。
+                    while (!releasedEarly) {
                         val event = awaitPointerEvent()
                         val pressed = event.changes.filter { it.pressed }
                         if (pressed.isEmpty()) break
@@ -1028,7 +1027,7 @@ private fun decodeLongImageChunk(
         inSampleSize = sample
         inPreferredConfig = Bitmap.Config.ARGB_8888
     }
-    val decoder = BitmapRegionDecoder.newInstance(path, false)
+    val decoder = java.io.FileInputStream(path).use { BitmapRegionDecoder.newInstance(it, false) }
     try {
         decoder.decodeRegion(Rect(0, top, srcWidth, bottom), options)
     } finally {

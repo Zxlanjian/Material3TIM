@@ -127,7 +127,7 @@ private fun decodeFileTopCrop(path: String, maxWidth: Int, cropAspect: Float): I
         inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
     }
     val regionBitmap = runCatching {
-        val decoder = android.graphics.BitmapRegionDecoder.newInstance(path, false)
+        val decoder = java.io.FileInputStream(path).use { BitmapRegionDecoder.newInstance(it, false) }
         try {
             decoder.decodeRegion(android.graphics.Rect(0, 0, srcW, cropH), options)
         } finally {
