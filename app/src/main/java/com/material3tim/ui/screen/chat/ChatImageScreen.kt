@@ -26,6 +26,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
@@ -72,9 +73,12 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -105,10 +109,12 @@ import com.material3tim.ui.UiMode
 import com.material3tim.ui.component.AnimatedOrStaticImage
 import com.material3tim.ui.component.material.OffsetAnchoredExpressiveMenu
 import com.material3tim.ui.component.miuix.glass.GlassMenuEntry
+import com.material3tim.ui.component.miuix.glass.LocalPageBackdrop
 import com.material3tim.ui.component.miuix.glass.GlassMenuHost
 import com.material3tim.ui.component.miuix.glass.GlassMenuState
 import com.material3tim.ui.component.miuix.glass.LocalGlassMenu
 import com.material3tim.ui.navigation3.LocalNavigator
+import com.material3tim.ui.theme.LocalEnableBlur
 import com.material3tim.ui.navigation3.Route
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -116,10 +122,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import top.yukonga.miuix.kmp.blur.BlendColorEntry
+import top.yukonga.miuix.kmp.blur.BlurColors
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Download as MiuixDownload
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.icon.symbol.Edit as MiuixEdit
 import top.yukonga.miuix.kmp.icon.symbol.Favorites as MiuixFavorites
 import top.yukonga.miuix.kmp.icon.symbol.Forward as MiuixForward
@@ -198,6 +210,13 @@ fun ChatImageScreen(
 
     // Miuix 玻璃菜单宿主（根级，返回手势优先关菜单）。
     val glassMenu = remember { GlassMenuState() }
+    // 图片查看器黑底，Miuix/M3E 都要支持设置里的模糊开关（M3E 下 MiuixTheme 未提供，稳妥用黑色采样底）。
+    val enableBlur = LocalEnableBlur.current
+    val backdrop = if (enableBlur && isRuntimeShaderSupported()) {
+        rememberLayerBackdrop(backgroundColor = Color.Black)
+    } else {
+        null
+    }
     val menuAnchor = rememberGlassPopupAnchor()
     val menuOwner = remember { Any() }
     DisposableEffect(menuOwner) {
@@ -318,7 +337,11 @@ fun ChatImageScreen(
             ImageViewerMenuEntry(
                 label = saveLabel,
                 icon = saveIcon,
-                onClick = { saveToGallery(menuPathForAction) },
+                onClick = {
+                    // GlassMenuItem 只 hide 自身不回调 onDismiss，必须同步清 menuVisible 否则下次长按不重弹。
+                    menuVisible = false
+                    saveToGallery(menuPathForAction)
+                },
             ),
         )
         add(
@@ -326,6 +349,8 @@ fun ChatImageScreen(
                 label = editLabel,
                 icon = editIcon,
                 onClick = {
+                    // GlassMenuItem 只 hide 自身不回调 onDismiss，必须同步清 menuVisible 否则下次长按不重弹。
+                    menuVisible = false
                     runImageIntent(menuPathForAction, Intent.ACTION_EDIT, R.string.custom_image_edit_unavailable)
                 },
             ),
@@ -335,6 +360,8 @@ fun ChatImageScreen(
                 label = shareLabel,
                 icon = shareIcon,
                 onClick = {
+                    // GlassMenuItem 只 hide 自身不回调 onDismiss，必须同步清 menuVisible 否则下次长按不重弹。
+                    menuVisible = false
                     runImageIntent(menuPathForAction, Intent.ACTION_SEND, R.string.custom_image_share_failed)
                 },
             ),
@@ -343,7 +370,11 @@ fun ChatImageScreen(
             ImageViewerMenuEntry(
                 label = forwardLabel,
                 icon = forwardIcon,
-                onClick = { runForward(menuEntryForAction) },
+                onClick = {
+                    // GlassMenuItem 只 hide 自身不回调 onDismiss，必须同步清 menuVisible 否则下次长按不重弹。
+                    menuVisible = false
+                    runForward(menuEntryForAction)
+                },
             ),
         )
         // 添加到表情：需要宿主消息 id；无效/独立 App 时隐藏该项。
@@ -352,7 +383,11 @@ fun ChatImageScreen(
                 ImageViewerMenuEntry(
                     label = favoriteLabel,
                     icon = favoriteIcon,
-                    onClick = { runAddFavorite(menuEntryForAction) },
+                    onClick = {
+                    // GlassMenuItem 只 hide 自身不回调 onDismiss，必须同步清 menuVisible 否则下次长按不重弹。
+                    menuVisible = false
+                    runAddFavorite(menuEntryForAction)
+                },
                 ),
             )
         }
@@ -361,6 +396,8 @@ fun ChatImageScreen(
                 label = moreLabel,
                 icon = moreIcon,
                 onClick = {
+                    // GlassMenuItem 只 hide 自身不回调 onDismiss，必须同步清 menuVisible 否则下次长按不重弹。
+                    menuVisible = false
                     runImageIntent(menuPathForAction, Intent.ACTION_VIEW, R.string.custom_image_open_failed)
                 },
             ),
@@ -383,23 +420,34 @@ fun ChatImageScreen(
                         onClick = entry.onClick,
                     )
                 },
-                backdrop = null,
+                backdrop = backdrop,
                 onDismiss = { menuVisible = false },
             )
         }
     }
 
-    CompositionLocalProvider(LocalGlassMenu provides glassMenu) {
+    CompositionLocalProvider(
+        LocalGlassMenu provides glassMenu,
+        LocalPageBackdrop provides backdrop,
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black),
         ) {
+            // 内容采样层：只记录图片 Pager（不含顶栏\/菜单自身，避免玻璃控件自我采样产生脏边）。
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
+                    .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
+            ) {
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
                 userScrollEnabled = !zoomed,
-                beyondViewportPageCount = 1,
+                // 放大时禁止预取相邻页，避免缩放页面绘制到相邻页槽位形成「左右两列」。
+                beyondViewportPageCount = if (zoomed) 0 else 1,
             ) { pageIndex ->
                 val entry = pages[pageIndex]
                 key(entry.messageId, entry.partIndex, entry.elementId, entry.imagePath) {
@@ -420,6 +468,7 @@ fun ChatImageScreen(
                     )
                 }
             }
+            }
 
             // 悬浮顶栏：不参与布局，显隐时图片不移动
             AnimatedVisibility(
@@ -431,9 +480,28 @@ fun ChatImageScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(
+                            if (backdrop != null) {
+                                Modifier.textureBlur(
+                                    backdrop = backdrop,
+                                    shape = RectangleShape,
+                                    blurRadius = 25f,
+                                    colors = BlurColors(
+                                        blendColors = listOf(
+                                            BlendColorEntry(color = Color.Black.copy(alpha = 0.42f)),
+                                        ),
+                                    ),
+                                )
+                            } else {
+                                Modifier
+                            },
+                        )
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Black.copy(alpha = 0.62f), Color.Transparent),
+                                listOf(
+                                    Color.Black.copy(alpha = if (backdrop != null) 0.30f else 0.62f),
+                                    Color.Transparent,
+                                ),
                             ),
                         )
                         .statusBarsPadding()
@@ -606,7 +674,17 @@ private fun ChatImagePage(
     }
     val currentIsLong by rememberUpdatedState(isLongImage)
     val currentDisplayHeight by rememberUpdatedState(displayHeight)
+    val currentBounds by rememberUpdatedState(bounds)
     val currentSavePath by rememberUpdatedState(displayPath)
+
+    // Fit 模式下图片实际占用的内容尺寸（未缩放视口坐标）：宽图上下留黑、长图左右满宽。
+    fun fitContentSize(w: Float, h: Float): Pair<Float, Float> {
+        val b = currentBounds ?: return w to h
+        if (b.first <= 0 || b.second <= 0 || w <= 0f || h <= 0f) return w to h
+        val imageAspect = b.first.toFloat() / b.second.toFloat()
+        val viewAspect = w / h
+        return if (imageAspect > viewAspect) w to (w / imageAspect) else (h * imageAspect) to h
+    }
 
     fun cancelAnimation() {
         animationJob?.cancel()
@@ -793,7 +871,9 @@ private fun ChatImagePage(
                                 event.changes.forEach { if (it.positionChanged()) it.consume() }
                             }
                         } else {
-                            val newScale = (scale * zoom).coerceIn(1f, 6f)
+                            val viewWidth = size.width.toFloat()
+                            val prevScale = scale
+                            val newScale = (prevScale * zoom).coerceIn(1f, 6f)
                             if (newScale <= 1.02f) {
                                 scale = 1f
                                 offset = Offset.Zero
@@ -802,20 +882,40 @@ private fun ChatImagePage(
                                     scrollY = scrollY.coerceIn(0f, maxScroll)
                                 }
                             } else {
-                                scale = newScale
-                                val maxX = size.width * (scale - 1f) / 2f
-                                if (longMode) {
-                                    // 放大后纵向 pan 直接滚动长图内容，可一路拖到图底。
-                                    offset = Offset((offset.x + pan.x).coerceIn(-maxX, maxX), 0f)
-                                    val maxScroll = max(0f, currentDisplayHeight - viewHeight / scale)
-                                    scrollY = (scrollY - pan.y / scale).coerceIn(0f, maxScroll)
+                                // 以双指中心（上一帧 centroid）为锚点缩放：手指下的内容保持不动。
+                                val centroid = if (maxPointerCount > 1) {
+                                    event.calculateCentroid(useCurrent = false)
                                 } else {
-                                    val maxY = viewHeight * (scale - 1f) / 2f
-                                    offset = Offset(
-                                        x = (offset.x + pan.x).coerceIn(-maxX, maxX),
-                                        y = (offset.y + pan.y).coerceIn(-maxY, maxY),
-                                    )
+                                    // 单指拖动时把锚点放在屏幕中心，等价于纯平移。
+                                    Offset(viewWidth / 2f, viewHeight / 2f)
                                 }
+                                val (contentW, contentH) = if (longMode) {
+                                    viewWidth to currentDisplayHeight
+                                } else {
+                                    fitContentSize(viewWidth, viewHeight)
+                                }
+                                val maxOffX = max(0f, (contentW * newScale - viewWidth) / 2f)
+                                // 锚点内容坐标（未缩放视口坐标）：screen = center + (content - center) * scale + offset。
+                                val anchorX = viewWidth / 2f +
+                                    (centroid.x - viewWidth / 2f - offset.x) / prevScale
+                                val newOffsetX = (centroid.x - viewWidth / 2f - (anchorX - viewWidth / 2f) * newScale + pan.x)
+                                    .coerceIn(-maxOffX, maxOffX)
+                                if (longMode) {
+                                    // 长图顶部对齐（TransformOrigin(0.5,0)）：screenY = (contentY - scrollY) * scale。
+                                    val anchorY = scrollY + centroid.y / prevScale
+                                    val maxScroll = max(0f, currentDisplayHeight - viewHeight / newScale)
+                                    scrollY = (anchorY - centroid.y / newScale - pan.y / newScale)
+                                        .coerceIn(0f, maxScroll)
+                                    offset = Offset(newOffsetX, 0f)
+                                } else {
+                                    val maxOffY = max(0f, (contentH * newScale - viewHeight) / 2f)
+                                    val anchorY = viewHeight / 2f +
+                                        (centroid.y - viewHeight / 2f - offset.y) / prevScale
+                                    val newOffsetY = (centroid.y - viewHeight / 2f - (anchorY - viewHeight / 2f) * newScale + pan.y)
+                                        .coerceIn(-maxOffY, maxOffY)
+                                    offset = Offset(newOffsetX, newOffsetY)
+                                }
+                                scale = newScale
                             }
                         }
                         latestOnZoomChange(scale > 1.02f)
@@ -834,25 +934,42 @@ private fun ChatImagePage(
                             pendingSingleTap?.cancel()
                             pendingSingleTap = null
                             lastTapUptime = 0L
+                            val w = size.width.toFloat()
+                            val h = size.height.toFloat()
                             if (scale > 1.2f) {
-                                // 还原：scale=1、offset=Zero、scrollY=0（带动画）。
-                                animateTransform(1f, Offset.Zero, 0f)
+                                // 还原：普通图 offset 归零；长图按点击点锚定，内容不跳（顶部原点模型）。
+                                if (currentIsLong) {
+                                    val displayH = currentDisplayHeight
+                                    val targetScroll = (scrollY + tapPos.y * (1f / scale - 1f))
+                                        .coerceIn(0f, max(0f, displayH - h))
+                                    animateTransform(1f, Offset.Zero, targetScroll)
+                                } else {
+                                    animateTransform(1f, Offset.Zero, 0f)
+                                }
                             } else {
                                 val targetScale = 2.6f
-                                val w = size.width.toFloat()
-                                val h = size.height.toFloat()
-                                val maxX = w * (targetScale - 1f) / 2f
-                                val targetX = ((targetScale - 1f) * (w / 2f - tapPos.x)).coerceIn(-maxX, maxX)
+                                val (contentW, contentH) = if (currentIsLong) {
+                                    w to currentDisplayHeight
+                                } else {
+                                    fitContentSize(w, h)
+                                }
+                                val maxX = max(0f, (contentW * targetScale - w) / 2f)
+                                // 点击点内容坐标（未缩放视口坐标），放大后保持点击点仍在手指下。
+                                val anchorX = w / 2f + (tapPos.x - w / 2f - offset.x) / scale
+                                val targetX = (tapPos.x - w / 2f - (anchorX - w / 2f) * targetScale)
+                                    .coerceIn(-maxX, maxX)
                                 if (currentIsLong) {
                                     val displayH = currentDisplayHeight
                                     val maxScroll = max(0f, displayH - h / targetScale)
-                                    val targetScroll = (
-                                        scrollY + (tapPos.y - h / 2f) * (1f - 1f / targetScale)
-                                        ).coerceIn(0f, maxScroll)
+                                    // 顶部原点：点击点内容坐标 = scrollY + tapPos.y / scale。
+                                    val targetScroll = (scrollY + tapPos.y / scale - tapPos.y / targetScale)
+                                        .coerceIn(0f, maxScroll)
                                     animateTransform(targetScale, Offset(targetX, 0f), targetScroll)
                                 } else {
-                                    val maxY = h * (targetScale - 1f) / 2f
-                                    val targetY = ((targetScale - 1f) * (h / 2f - tapPos.y)).coerceIn(-maxY, maxY)
+                                    val maxY = max(0f, (contentH * targetScale - h) / 2f)
+                                    val anchorY = h / 2f + (tapPos.y - h / 2f - offset.y) / scale
+                                    val targetY = (tapPos.y - h / 2f - (anchorY - h / 2f) * targetScale)
+                                        .coerceIn(-maxY, maxY)
                                     animateTransform(targetScale, Offset(targetX, targetY), 0f)
                                 }
                             }
@@ -878,11 +995,17 @@ private fun ChatImagePage(
             scaleY = scale,
             translationX = offset.x,
             translationY = offset.y,
+            // 长图内容按顶部原点绘制（LongImageCanvas 的 scrollY 坐标系），缩放必须同原点，
+            // 否则放大后可见区间与 maxScroll 模型错位（顶部滚不到 / 底部黑边）。
+            transformOrigin = if (isLongImage) TransformOrigin(0.5f, 0f) else TransformOrigin.Center,
+            clip = true,
         )
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            // 裁掉放大内容溢出到相邻 Pager 页槽位的部分（否则出现「左右各半两列」）。
+            .clipToBounds()
             .onSizeChanged { viewportSize = it },
     ) {
         Box(modifier = imageModifier) {
@@ -896,6 +1019,7 @@ private fun ChatImagePage(
                     viewportWidthPx = viewportSize.width,
                     viewportHeightPx = viewportSize.height,
                     scrollY = scrollY,
+                    scale = scale,
                     modifier = Modifier.fillMaxSize(),
                 )
             } else if (original != null && animatedOriginal == null) {
@@ -939,6 +1063,9 @@ private fun ChatImagePage(
  * 长图分块绘制：按显示宽度确定缩放比例，按块用 [BitmapRegionDecoder] 解码可视区域附近的分块
  * （每块解码位图高度 ≤ ~2048、宽度 ≤ 2048），Canvas 按块 drawImage 绘制，只保留可视附近少量分块，
  * 避免整张长图高度超过 GPU 最大纹理尺寸（常见 4096）导致无法绘制或内存爆掉。
+ *
+ * 分块位置统一按源坐标换算（dstTop = srcTop * scaleToDisplay），不依赖截断后的块高，
+ * 避免每块显示高度累计误差造成缝隙/重叠；[scale] 为外层 graphicsLayer 的缩放（顶部原点）。
  */
 @Composable
 private fun LongImageCanvas(
@@ -948,6 +1075,7 @@ private fun LongImageCanvas(
     viewportWidthPx: Int,
     viewportHeightPx: Int,
     scrollY: Float,
+    scale: Float,
     modifier: Modifier = Modifier,
 ) {
     if (srcWidth <= 0 || srcHeight <= 0 || viewportWidthPx <= 0 || viewportHeightPx <= 0) {
@@ -956,15 +1084,17 @@ private fun LongImageCanvas(
     }
     val displayWidth = viewportWidthPx.toFloat()
     val scaleToDisplay = displayWidth / srcWidth.toFloat()
-    val chunkDisplayHeight = LongImageChunkDisplayHeight.toFloat()
-    val chunkSrcHeight = max(256, (chunkDisplayHeight / scaleToDisplay).toInt())
+    val chunkSrcHeight = max(256, (LongImageChunkDisplayHeight / scaleToDisplay).toInt())
     val chunkCount = (srcHeight + chunkSrcHeight - 1) / chunkSrcHeight
+    val chunkDisplayHeight = chunkSrcHeight * scaleToDisplay
     val chunks = remember(path, chunkSrcHeight) { mutableStateMapOf<Int, ImageBitmap>() }
-    // 分块加载范围按未缩放视口高度估算（上下各多留一块，放大后仍覆盖可视区）。
-    val visibleContentHeight = viewportHeightPx.toFloat()
-    val firstNeeded = ((scrollY - chunkDisplayHeight) / chunkDisplayHeight)
+    // 可见内容区间（未缩放显示坐标）：顶部原点模型 screenY = (contentY - scrollY) * scale。
+    val safeScale = scale.coerceAtLeast(0.01f)
+    val visibleTop = scrollY
+    val visibleBottom = scrollY + viewportHeightPx / safeScale
+    val firstNeeded = ((visibleTop - chunkDisplayHeight) / chunkDisplayHeight)
         .toInt().coerceAtLeast(0)
-    val lastNeeded = ((scrollY + visibleContentHeight + chunkDisplayHeight) / chunkDisplayHeight)
+    val lastNeeded = ((visibleBottom + chunkDisplayHeight) / chunkDisplayHeight)
         .toInt().coerceAtMost(chunkCount - 1)
 
     LaunchedEffect(path, chunkSrcHeight, firstNeeded, lastNeeded) {
@@ -991,19 +1121,17 @@ private fun LongImageCanvas(
             translate(top = -scrollY) {
                 for (index in 0 until chunkCount) {
                     val bitmap = chunks[index] ?: continue
-                    val top = index * chunkDisplayHeight
-                    if (top + chunkDisplayHeight < scrollY - 2f ||
-                        top > scrollY + size.height + 2f
-                    ) {
-                        continue
-                    }
-                    val dstHeight = bitmap.height * displayWidth / bitmap.width
+                    val srcTop = index * chunkSrcHeight
+                    val srcBottom = minOf(srcHeight, srcTop + chunkSrcHeight)
+                    val dstTop = srcTop * scaleToDisplay
+                    val dstBottom = srcBottom * scaleToDisplay
+                    if (dstBottom < visibleTop - 2f || dstTop > visibleBottom + 2f) continue
                     drawImage(
                         image = bitmap,
                         srcOffset = IntOffset.Zero,
                         srcSize = IntSize(bitmap.width, bitmap.height),
-                        dstOffset = IntOffset(0, top.roundToInt()),
-                        dstSize = IntSize(displayWidth.roundToInt(), dstHeight.roundToInt()),
+                        dstOffset = IntOffset(0, dstTop.roundToInt()),
+                        dstSize = IntSize(displayWidth.roundToInt(), (dstBottom - dstTop).roundToInt()),
                         filterQuality = FilterQuality.Medium,
                     )
                 }
