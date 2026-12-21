@@ -5891,8 +5891,10 @@ internal object TimBridge {
             runCatching {
                 faceClass.getMethod("setFaceIndex", Int::class.javaPrimitiveType).invoke(face, 0)
             }
+            // 戳一戳专用 faceType=5（TIM PokeSendHelperImpl 发送前同样写入 5）；
+            // 之前写 0 会被服务端/重载当成普通空表情（蓝色气泡「[表情]」）。
             runCatching {
-                faceClass.getMethod("setFaceType", Int::class.javaPrimitiveType).invoke(face, 0)
+                faceClass.getMethod("setFaceType", Int::class.javaPrimitiveType).invoke(face, 5)
             }
             setStr("setFaceText", "")
             setStr("setPackId", "")
@@ -11425,7 +11427,11 @@ internal object TimBridge {
                     val faceText = (face?.let { invokeGetter(it, "getFaceText") } as? String).orEmpty()
                     val pokeType = (face?.let { invokeGetter(it, "getPokeType") } as? Number)?.toInt() ?: 0
                     val vaspokeId = (face?.let { invokeGetter(it, "getVaspokeId") } as? Number)?.toInt() ?: 0
-                    if (pokeType > 0 || vaspokeId > 0) {
+                    // 回包兜底：faceType==5 是戳一戳专用类型，部分回包 pokeType/faceText 缺失时按戳一戳解析。
+                    val faceType = (face?.let { invokeGetter(it, "getFaceType") } as? Number)?.toInt() ?: 0
+                    val faceIndex = (face?.let { invokeGetter(it, "getFaceIndex") } as? Number)?.toInt() ?: 0
+                    val pokeFallback = faceType == 5 && faceIndex == 0 && faceText.isBlank()
+                    if (pokeType > 0 || vaspokeId > 0 || pokeFallback) {
                         return describeElements(elements, msgId) to emptyList()
                     }
                     if (isSuperEmojiFace(face)) {
