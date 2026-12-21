@@ -1300,12 +1300,7 @@ internal fun ChatMessageItemMiuix(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = item.group.spacingBefore)
-            .chatLocateHighlight(
-                highlighted = message.id == locateHighlightId,
-                token = locateHighlightToken,
-                color = MiuixTheme.colorScheme.primary,
-            ),
+            .padding(top = item.group.spacingBefore),
     ) {
         message.timeSeparator?.let { separator ->
             TimeSeparatorMiuix(separator)
@@ -1347,6 +1342,8 @@ internal fun ChatMessageItemMiuix(
                 selfGroupName = selfGroupName,
                 senderRole = senderRole,
                 onArkGroupNoticeClick = onArkGroupNoticeClick,
+                locateHighlightId = locateHighlightId,
+                locateHighlightToken = locateHighlightToken,
             )
         }
     }
@@ -1373,6 +1370,8 @@ private fun MessageRowMiuix(
     selfGroupName: String? = null,
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
     senderRole: GroupMemberRole? = null,
+    locateHighlightId: String? = null,
+    locateHighlightToken: Int = 0,
 ) {
     val isMe = message.isMe
     val selection = LocalMessageSelection.current
@@ -1495,6 +1494,8 @@ private fun MessageRowMiuix(
                         downloadingFileMsgId = downloadingFileMsgId,
                         fileDownloadProgress = fileDownloadProgress,
                         onArkGroupNoticeClick = onArkGroupNoticeClick,
+                        highlighted = message.id == locateHighlightId,
+                        highlightToken = locateHighlightToken,
                     )
                 } else {
                     BubbleActionMenuHost(
@@ -1510,6 +1511,8 @@ private fun MessageRowMiuix(
                             downloadingFileMsgId = downloadingFileMsgId,
                             fileDownloadProgress = fileDownloadProgress,
                             onArkGroupNoticeClick = onArkGroupNoticeClick,
+                            highlighted = message.id == locateHighlightId,
+                            highlightToken = locateHighlightToken,
                         )
                     }
                 }
@@ -1731,6 +1734,8 @@ private fun ChatBubbleMiuix(
     downloadingFileMsgId: Long = 0L,
     fileDownloadProgress: Int = -1,
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
+    highlighted: Boolean = false,
+    highlightToken: Int = 0,
 ) {
     val isMe = message.isMe
     val bubbleColors = rememberBubbleColors(
@@ -1741,12 +1746,23 @@ private fun ChatBubbleMiuix(
     val container = bubbleColors.container
     val content = bubbleColors.content
     val isCustomBubbleColor = bubbleColors.isCustom
+    val bubbleShape = if (message.parts.isEmpty() && message.type == ChatMessageType.ARK) {
+        RoundedCornerShape(rememberChatBubbleLargeCorner())
+    } else {
+        chatMiuixBubbleShapeFor()
+    }
+    val highlightColor = if (isCustomBubbleColor) content else colorScheme.primary
+    val highlightModifier = if (highlighted) {
+        Modifier.chatLocateHighlight(true, highlightToken, highlightColor, bubbleShape)
+    } else {
+        Modifier
+    }
     if (message.parts.isNotEmpty()) {
         // 多元素消息（文本+表情+图片混排）：按 parts 顺序渲染，避免只显示第一个元素丢图。
-        MultiPartBubbleMiuix(message, container, content, position, isCustomBubbleColor)
+        MultiPartBubbleMiuix(message, container, content, position, isCustomBubbleColor, highlightModifier)
     } else when (message.type) {
-        ChatMessageType.TEXT -> TextBubbleMiuix(message, container, content, position)
-        ChatMessageType.IMAGE -> ImageBubbleMiuix(message, position, container, content, isCustomBubbleColor)
+        ChatMessageType.TEXT -> TextBubbleMiuix(message, container, content, position, highlightModifier)
+        ChatMessageType.IMAGE -> ImageBubbleMiuix(message, position, container, content, isCustomBubbleColor, highlightModifier)
         ChatMessageType.FILE -> FileBubbleMiuix(
             message = message,
             container = container,
@@ -1757,21 +1773,23 @@ private fun ChatBubbleMiuix(
                 message.chatRecordMsgId == downloadingFileMsgId,
             downloadProgress = fileDownloadProgress,
             isCustomBubbleColor = isCustomBubbleColor,
+            modifier = highlightModifier,
         )
-        ChatMessageType.VOICE -> VoiceBubbleMiuix(message, container, content, position)
-        ChatMessageType.CALL -> CallBubbleMiuix(message, container, content, position)
-        ChatMessageType.SUPER_EMOJI -> SuperEmojiBubbleMiuix(message, container, content, position)
-        ChatMessageType.SYS_FACE -> SystemFaceBubbleMiuix(message, container, content, position)
-        ChatMessageType.RED_PACKET -> RedPacketBubbleMiuix(message, position)
-        ChatMessageType.LINK -> LinkBubbleMiuix(message, container, content, position)
-        ChatMessageType.CHAT_RECORD -> ChatRecordBubbleMiuix(message, container, content, position)
-        ChatMessageType.VIDEO -> VideoBubbleMiuix(message, position, container, content, isCustomBubbleColor)
+        ChatMessageType.VOICE -> VoiceBubbleMiuix(message, container, content, position, highlightModifier)
+        ChatMessageType.CALL -> CallBubbleMiuix(message, container, content, position, highlightModifier)
+        ChatMessageType.SUPER_EMOJI -> SuperEmojiBubbleMiuix(message, container, content, position, highlightModifier)
+        ChatMessageType.SYS_FACE -> SystemFaceBubbleMiuix(message, container, content, position, highlightModifier)
+        ChatMessageType.RED_PACKET -> RedPacketBubbleMiuix(message, position, highlightModifier)
+        ChatMessageType.LINK -> LinkBubbleMiuix(message, container, content, position, highlightModifier)
+        ChatMessageType.CHAT_RECORD -> ChatRecordBubbleMiuix(message, container, content, position, highlightModifier)
+        ChatMessageType.VIDEO -> VideoBubbleMiuix(message, position, container, content, isCustomBubbleColor, highlightModifier)
         ChatMessageType.ARK -> ArkCardBubbleMiuix(
             message = message,
             container = container,
             content = content,
             position = position,
             onArkGroupNoticeClick = onArkGroupNoticeClick,
+            modifier = highlightModifier,
         )
         ChatMessageType.SYSTEM -> Unit
     }
@@ -1848,9 +1866,10 @@ private fun TextBubbleMiuix(
     container: Color,
     content: Color,
     position: ChatBubblePosition,
+    modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .clip(chatMiuixBubbleShapeFor())
             .background(container)
             .padding(horizontal = 14.dp, vertical = 9.dp),
@@ -1988,6 +2007,7 @@ private fun InlinePartsBubbleMiuix(
     position: ChatBubblePosition,
     parts: List<ChatPart> = message.parts,
     facePlayToken: Int = 0,
+    modifier: Modifier = Modifier,
 ) {
     val annotated = remember(parts) {
         buildAnnotatedString {
@@ -2053,7 +2073,7 @@ private fun InlinePartsBubbleMiuix(
         }.toMap()
     }
     Row(
-        modifier = Modifier
+        modifier = modifier
             .clip(chatMiuixBubbleShapeFor())
             .background(container)
             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -2080,6 +2100,7 @@ private fun MultiPartBubbleMiuix(
     content: Color,
     position: ChatBubblePosition,
     isCustomBubbleColor: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     val navigator = LocalNavigator.current
     val imageLauncher = LocalChatImageLauncher.current
@@ -2090,7 +2111,7 @@ private fun MultiPartBubbleMiuix(
             it.kind == ChatPartKind.IMAGE && !it.isSystemFace && !it.isSuperEmoji
         }
     ) {
-        InlinePartsBubbleMiuix(message, container, content, position)
+        InlinePartsBubbleMiuix(message, container, content, position, modifier = modifier)
         return
     }
     val largeCorner = rememberChatBubbleLargeCorner()
@@ -2118,7 +2139,7 @@ private fun MultiPartBubbleMiuix(
         androidx.compose.ui.platform.LocalUriHandler provides uriHandler,
     ) {
         Column(
-            modifier = Modifier
+            modifier = modifier
                 .clip(chatMiuixBubbleShapeFor())
                 .background(container)
                 .padding(8.dp),
@@ -2243,10 +2264,11 @@ private fun ImageBubbleMiuix(
     container: Color,
     content: Color,
     isCustomBubbleColor: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     // 收藏表情 / 表情包图片：不套图片气泡，按表情尺寸小图渲染（TIM 里的「表情」形态）。
     if (message.isEmojiImage) {
-        EmojiImageBubbleMiuix(message, position)
+        EmojiImageBubbleMiuix(message, position, modifier)
         return
     }
     val navigator = LocalNavigator.current
@@ -2278,7 +2300,7 @@ private fun ImageBubbleMiuix(
     }
     val longHeight = minOf(220f / rawRatio.coerceAtLeast(0.05f), longMaxHeight.value).dp
     Box(
-        modifier = Modifier
+        modifier = modifier
             .width(220.dp)
             .height(if (isLongImage) longHeight else (220f / ratio).dp)
             .clip(chatMiuixBubbleShapeFor())
@@ -2334,7 +2356,11 @@ private fun ImageBubbleMiuix(
 
 /** 表情图片：无气泡框、无背景，仅裁剪圆角跟随气泡圆角，限制最大尺寸类似 TIM 的表情展示。 */
 @Composable
-private fun EmojiImageBubbleMiuix(message: ChatMessage, position: ChatBubblePosition) {
+private fun EmojiImageBubbleMiuix(
+    message: ChatMessage,
+    position: ChatBubblePosition,
+    modifier: Modifier = Modifier,
+) {
     val navigator = LocalNavigator.current
     val imageLauncher = LocalChatImageLauncher.current
     val ratio = remember(message.imagePath, message.imageWidth, message.imageHeight) {
@@ -2347,7 +2373,7 @@ private fun EmojiImageBubbleMiuix(message: ChatMessage, position: ChatBubblePosi
     val widthDp = 132f
     val heightDp = (widthDp / ratio).coerceIn(72f, 190f)
     Box(
-        modifier = Modifier
+        modifier = modifier
             .width(widthDp.dp)
             .height(heightDp.dp)
             .clip(chatMiuixBubbleShapeFor())
@@ -2394,6 +2420,7 @@ private fun FileBubbleMiuix(
     downloading: Boolean = false,
     downloadProgress: Int = -1,
     isCustomBubbleColor: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     // 自定义气泡颜色时图标底/图标色跟随气泡内容色，未自定义保持原逻辑。
     val iconBackground = if (isCustomBubbleColor) {
@@ -2413,7 +2440,7 @@ private fun FileBubbleMiuix(
     // 已下载（本地文件存在）→ 打开图标；未下载/文件缺失 → 下载图标。
     val downloaded = !message.mediaPath.isNullOrBlank() && File(message.mediaPath).isFile
     Row(
-        modifier = Modifier
+        modifier = modifier
             .clip(chatMiuixBubbleShapeFor())
             .clickable(onClick = onClick)
             .background(container)
@@ -2491,10 +2518,11 @@ private fun SystemFaceBubbleMiuix(
     container: Color,
     content: Color,
     position: ChatBubblePosition,
+    modifier: Modifier = Modifier,
 ) {
     var facePlayToken by remember(message.id) { androidx.compose.runtime.mutableIntStateOf(0) }
     androidx.compose.foundation.layout.Box(
-        modifier = Modifier.clickable(
+        modifier = modifier.clickable(
             indication = null,
             interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
         ) { facePlayToken += 1 },
@@ -2527,10 +2555,11 @@ private fun SuperEmojiBubbleMiuix(
     container: Color,
     content: Color,
     position: ChatBubblePosition,
+    modifier: Modifier = Modifier,
 ) {
     var facePlayToken by remember(message.id) { androidx.compose.runtime.mutableIntStateOf(0) }
     androidx.compose.foundation.layout.Box(
-        modifier = Modifier.clickable(
+        modifier = modifier.clickable(
             indication = null,
             interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
         ) { facePlayToken += 1 },
@@ -2564,9 +2593,10 @@ private fun CallBubbleMiuix(
     container: Color,
     content: Color,
     position: ChatBubblePosition,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .clip(chatMiuixBubbleShapeFor())
             .background(container)
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -2595,6 +2625,7 @@ private fun VoiceBubbleMiuix(
     container: Color,
     content: Color,
     position: ChatBubblePosition,
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val playing = VoicePlaybackController.isPlaying(message.id)
@@ -2606,7 +2637,7 @@ private fun VoiceBubbleMiuix(
     // 常驻进度条：未播放 0%，播放中实时进度，暂停后停在暂停位置。
     val progress = VoicePlaybackController.progressFor(message.id)
     Row(
-        modifier = Modifier
+        modifier = modifier
             .clip(chatMiuixBubbleShapeFor())
             .clickable {
                 // 宿主播放是异步的：参数/文件问题同步返回 false；播放失败走回调 Toast。
@@ -2674,7 +2705,11 @@ private fun VoiceBubbleMiuix(
  * 有 bridge 数据时可点击打开 TIM 原生领取；无数据保持旧样式且不可点。
  */
 @Composable
-private fun RedPacketBubbleMiuix(message: ChatMessage, position: ChatBubblePosition) {
+private fun RedPacketBubbleMiuix(
+    message: ChatMessage,
+    position: ChatBubblePosition,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     val canOpen = message.canOpenRedPacket()
     val grabbed = message.isRedPacketGrabbed()
@@ -2694,7 +2729,7 @@ private fun RedPacketBubbleMiuix(message: ChatMessage, position: ChatBubblePosit
     // TIM 本地有更准确的状态文案（已领取/已领完/…）时直接显示它。
     val statusText = stateText.ifBlank { stringResource(statusRes) }
     Row(
-        modifier = Modifier
+        modifier = modifier
             .widthIn(min = 210.dp)
             .clip(chatMiuixBubbleShapeFor())
             .background(colorScheme.primary)
@@ -2784,9 +2819,10 @@ private fun LinkBubbleMiuix(
     container: Color,
     content: Color,
     position: ChatBubblePosition,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .clip(chatMiuixBubbleShapeFor())
             .background(container)
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -3169,6 +3205,7 @@ private fun ChatRecordBubbleMiuix(
     container: Color,
     content: Color,
     position: ChatBubblePosition,
+    modifier: Modifier = Modifier,
 ) {
     val navigator = LocalNavigator.current
     // 共用点击逻辑：读取当前页 parent/root、打日志并构造 Route（聊天页 parent/root=0）。
@@ -3177,7 +3214,7 @@ private fun ChatRecordBubbleMiuix(
     // 卡片尺寸随「转发卡片大小」缩放（与 M3E 一致）。
     val metrics = rememberForwardCardMetrics()
     Column(
-        modifier = Modifier
+        modifier = modifier
             .widthIn(max = metrics.maxWidthDp.dp)
             .clip(chatMiuixBubbleShapeFor())
             .background(container)
@@ -3226,6 +3263,7 @@ private fun ArkCardBubbleMiuix(
     content: Color,
     position: ChatBubblePosition,
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
+    modifier: Modifier = Modifier,
 ) {
     val hasCardContent = message.arkSource.isNotBlank() ||
         message.arkTitle.isNotBlank() ||
@@ -3235,7 +3273,7 @@ private fun ArkCardBubbleMiuix(
         message.arkJumpUrl.isNotBlank() ||
         !message.arkPreviewPath.isNullOrBlank()
     if (!hasCardContent) {
-        TextBubbleMiuix(message, container, content, position)
+        TextBubbleMiuix(message, container, content, position, modifier)
         return
     }
     val context = LocalContext.current
@@ -3243,7 +3281,7 @@ private fun ArkCardBubbleMiuix(
     val jumpUrl = message.arkJumpUrl
     val clickable = message.arkGroupNotice || jumpUrl.isNotBlank()
     Card(
-        modifier = Modifier.widthIn(max = 280.dp),
+        modifier = modifier.widthIn(max = 280.dp),
         onClick = {
             if (message.arkGroupNotice) {
                 // 群公告 ARK 卡片：进入本群群公告页，不按外部链接打开。
@@ -3354,6 +3392,7 @@ private fun VideoBubbleMiuix(
     container: Color,
     content: Color,
     isCustomBubbleColor: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     val navigator = LocalNavigator.current
     val context = LocalContext.current
@@ -3390,7 +3429,7 @@ private fun VideoBubbleMiuix(
         ) { route -> navigator.push(route) }
     }
     Box(
-        modifier = Modifier
+        modifier = modifier
             .width(if (hasMetadata) 220.dp else 120.dp)
             .height(
                 if (hasMetadata) {
