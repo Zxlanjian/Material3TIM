@@ -20,21 +20,32 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Label
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -44,19 +55,24 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.material3tim.R
 import com.material3tim.data.model.ContactItem
 import com.material3tim.ui.component.ChatAvatar
 import com.material3tim.ui.component.material.ExpressiveScaffold
+import com.material3tim.ui.component.material.OffsetAnchoredExpressiveMenu
 import com.material3tim.ui.component.material.SearchAppBar
 import com.material3tim.ui.component.material.SegmentedColumn
 import com.material3tim.ui.component.material.SegmentedItem
 import com.material3tim.ui.component.material.SegmentedListItem
 import com.material3tim.ui.component.material.TonalCard
+import com.material3tim.ui.component.material.trackPressPosition
 import com.material3tim.ui.component.statustag.StatusTag
 import com.material3tim.ui.navigation3.LocalNavigator
 import com.material3tim.ui.navigation3.Route
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 private data class ContactQuickEntry(
     val titleRes: Int,
@@ -77,15 +93,24 @@ private val materialSpecialEntries = listOf(
     ContactQuickEntry(R.string.group_assistant_title, Icons.Filled.Groups, Route.GroupAssistant),
 )
 
+/** 联系人页右上角加号菜单：创建群聊 / 加好友群 / 扫一扫（与消息页加号一致）。 */
+private enum class ContactsPlusMenu(val labelRes: Int, val icon: ImageVector, val route: Route) {
+    CreateGroup(R.string.home_plus_create_group, Icons.Filled.GroupAdd, Route.CreateGroup),
+    AddFriendGroup(R.string.home_plus_add_friend, Icons.Filled.PersonAdd, Route.AddFriend),
+    Scan(R.string.home_plus_scan, Icons.Filled.QrCodeScanner, Route.ScanQr),
+}
+
 /**
  * 联系人页 Material 3 Expressive 实现：
- * 快捷入口卡片 + 字母分组标题 + SegmentedListItem 联系人行。
+ * 快捷入口卡片 + 置顶特别关心 + 字母分组标题 + SegmentedListItem 联系人行 + 右侧字母索引条。
  */
 @Composable
 fun ContactsPagerMaterial(
+    pinned: List<ContactItem>,
     groups: List<Pair<Char, List<ContactItem>>>,
     searchText: String,
     onSearchTextChange: (String) -> Unit,
+    onTogglePin: (ContactItem) -> Unit,
     bottomInnerPadding: Dp,
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
@@ -94,13 +119,64 @@ fun ContactsPagerMaterial(
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     val navigator = LocalNavigator.current
-    val onFeatureComingSoon: () -> Unit = {
-        Toast.makeText(context, R.string.feature_coming_soon, Toast.LENGTH_SHORT).show()
-    }
+    val scope = rememberCoroutineScope()
+    val pinnedIds = remember(pinned) { pinned.map { it.id }.toSet() }
+
     val searchResults = if (searchText.isBlank()) {
         emptyList()
     } else {
-        groups.flatMap { (_, contacts) -> contacts }.let { contacts -> filterContacts(contacts, searchText) }
+        val all = pinned + groups.flatMap { (_, contacts) -> contacts }
+        filterContacts(all, searchText)
+    }
+
+    // 列表槽位与 LazyColumn 实际 item 顺序一一对应，用于索引条定位与当前字母高亮。
+    val slots = remember(pinned, groups) {
+        buildList {
+            add("special_entries")
+            add("quick_entries")
+            if (pinned.isNotEmpty()) {
+                add("pinned_header")
+                pinned.forEach { add("pin:${it.id}") }
+            }
+            groups.forEach { (letter, contacts) ->
+                add("letter_$letter")
+                contacts.forEach { add("contact:${it.id}") }
+            }
+        }
+    }
+    val letterSlots = remember(slots) {
+        slots.mapIndexedNotNull { index, key ->
+            when {
+                key == "pinned_header" -> index to null
+                key.startsWith("letter_") -> index to key.removePrefix("letter_").first()
+                else -> null
+            }
+        }
+    }
+    val activeEntry by remember(listState, letterSlots) {
+        derivedStateOf {
+            val first = listState.firstVisibleItemIndex
+            letterSlots.lastOrNull { it.first <= first }?.second
+        }
+    }
+    val onSelectIndex: (Char?) -> Unit = { entry ->
+        val target = if (entry == null) {
+            slots.indexOf("pinned_header").takeIf { it >= 0 } ?: 0
+        } else {
+            slots.indexOf("letter_$entry").takeIf { it >= 0 } ?: 0
+        }
+        scope.launch { listState.animateScrollToItem(target) }
+    }
+
+    var plusMenuExpanded by remember { mutableStateOf(false) }
+    var plusMenuAnchor by remember { mutableStateOf(IntOffset.Zero) }
+    val showPinToast: (ContactItem) -> Unit = { contact ->
+        val willPin = contact.id !in pinnedIds
+        onTogglePin(contact)
+        val msg = context.getString(
+            if (willPin) R.string.contacts_pin_special else R.string.contacts_unpin_special,
+        )
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }
 
     ExpressiveScaffold(
@@ -112,11 +188,35 @@ fun ContactsPagerMaterial(
                 onSearchTextChange = onSearchTextChange,
                 onClearClick = { onSearchTextChange("") },
                 actions = {
-                    IconButton(onClick = onFeatureComingSoon) {
-                        Icon(
-                            imageVector = Icons.Filled.PersonAdd,
-                            contentDescription = stringResource(R.string.contacts_add_friend),
-                        )
+                    Box(modifier = Modifier.trackPressPosition { plusMenuAnchor = it.round() }) {
+                        IconButton(onClick = { plusMenuExpanded = true }) {
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = stringResource(R.string.contacts_add_friend),
+                            )
+                        }
+                        OffsetAnchoredExpressiveMenu(
+                            expanded = plusMenuExpanded,
+                            onDismissRequest = { plusMenuExpanded = false },
+                            anchorOffset = plusMenuAnchor,
+                        ) {
+                            ContactsPlusMenu.entries.forEachIndexed { index, entry ->
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(entry.labelRes)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = entry.icon,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(MenuDefaults.LeadingIconSize),
+                                        )
+                                    },
+                                    onClick = {
+                                        plusMenuExpanded = false
+                                        navigator.push(entry.route)
+                                    },
+                                )
+                            }
+                        }
                     }
                 },
                 scrollBehavior = scrollBehavior,
@@ -149,10 +249,15 @@ fun ContactsPagerMaterial(
                         ) {
                             itemsIndexed(searchResults, key = { _, contact -> contact.id }) { index, contact ->
                                 SegmentedItem(index = index, count = searchResults.size) {
-                                    ContactListRowMaterial(contact = contact) {
-                                        closeSearch()
-                                        navigator.push(Route.ContactDetail(contact.id))
-                                    }
+                                    ContactListRowMaterial(
+                                        contact = contact,
+                                        pinned = contact.id in pinnedIds,
+                                        onClick = {
+                                            closeSearch()
+                                            navigator.push(Route.ContactDetail(contact.id))
+                                        },
+                                        onLongClick = { showPinToast(contact) },
+                                    )
                                 }
                             }
                         }
@@ -162,38 +267,80 @@ fun ContactsPagerMaterial(
         },
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
     ) { innerPadding ->
-        LazyColumn(
-            state = listState,
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = 0.dp,
-                bottom = 16.dp + bottomInnerPadding,
-            ),
         ) {
-            item(key = "special_entries") {
-                ContactsSpecialSectionMaterial(onClick = { route -> navigator.push(route) })
-            }
-            item(key = "quick_entries") {
-                ContactsQuickEntriesMaterial(onClick = { route -> navigator.push(route) })
-            }
-            groups.forEach { (letter, contacts) ->
-                item(key = "letter_$letter") {
-                    ContactsLetterHeaderMaterial(letter)
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(end = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 0.dp,
+                    top = 0.dp,
+                    bottom = 16.dp + bottomInnerPadding,
+                ),
+            ) {
+                item(key = "special_entries") {
+                    ContactsSpecialSectionMaterial(onClick = { route -> navigator.push(route) })
                 }
-                itemsIndexed(contacts, key = { _, contact -> contact.id }) { index, contact ->
-                    SegmentedItem(index = index, count = contacts.size) {
-                        ContactListRowMaterial(
-                            contact = contact,
-                            onClick = { navigator.push(Route.ContactDetail(contact.id)) },
-                        )
+                item(key = "quick_entries") {
+                    ContactsQuickEntriesMaterial(onClick = { route -> navigator.push(route) })
+                }
+                if (pinned.isNotEmpty()) {
+                    item(key = "pinned_header") {
+                        ContactsSectionHeaderMaterial(stringResource(R.string.contacts_special_care))
+                    }
+                    itemsIndexed(pinned, key = { _, contact -> "pin:${contact.id}" }) { index, contact ->
+                        SegmentedItem(index = index, count = pinned.size) {
+                            ContactListRowMaterial(
+                                contact = contact,
+                                pinned = true,
+                                onClick = { navigator.push(Route.ContactDetail(contact.id)) },
+                                onLongClick = { showPinToast(contact) },
+                            )
+                        }
+                    }
+                }
+                groups.forEach { (letter, contacts) ->
+                    item(key = "letter_$letter") {
+                        ContactsLetterHeaderMaterial(letter)
+                    }
+                    itemsIndexed(contacts, key = { _, contact -> "contact:${contact.id}" }) { index, contact ->
+                        SegmentedItem(index = index, count = contacts.size) {
+                            ContactListRowMaterial(
+                                contact = contact,
+                                pinned = contact.id in pinnedIds,
+                                onClick = { navigator.push(Route.ContactDetail(contact.id)) },
+                                onLongClick = { showPinToast(contact) },
+                            )
+                        }
                     }
                 }
             }
+            ContactsIndexBar(
+                letters = groups.map { it.first },
+                active = activeEntry,
+                activeColor = MaterialTheme.colorScheme.primary,
+                inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                textStyle = MaterialTheme.typography.labelSmall,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 2.dp),
+                heartIcon = { color ->
+                    Icon(
+                        imageVector = Icons.Filled.Favorite,
+                        contentDescription = stringResource(R.string.contacts_special_care),
+                        tint = color,
+                        modifier = Modifier.size(14.dp),
+                    )
+                },
+                onSelect = onSelectIndex,
+            )
         }
     }
 }
@@ -246,52 +393,40 @@ private fun ContactsSpecialSectionMaterial(onClick: (Route) -> Unit) {
             modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp),
         )
         SegmentedColumn(
-            content = listOf(
+            content = materialSpecialEntries.map { entry ->
                 {
-                    materialSpecialEntries[0].let { entry ->
-                        SegmentedListItem(
-                            onClick = { onClick(entry.route) },
-                            leadingContent = {
-                                Icon(
-                                    imageVector = entry.icon,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            },
-                            headlineContent = { Text(stringResource(entry.titleRes)) },
-                            trailingContent = {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                    contentDescription = null,
-                                )
-                            },
-                        )
-                    }
-                },
-                {
-                    materialSpecialEntries[1].let { entry ->
-                        SegmentedListItem(
-                            onClick = { onClick(entry.route) },
-                            leadingContent = {
-                                Icon(
-                                    imageVector = entry.icon,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            },
-                            headlineContent = { Text(stringResource(entry.titleRes)) },
-                            trailingContent = {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                    contentDescription = null,
-                                )
-                            },
-                        )
-                    }
-                },
-            ),
+                    SegmentedListItem(
+                        onClick = { onClick(entry.route) },
+                        leadingContent = {
+                            Icon(
+                                imageVector = entry.icon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        },
+                        headlineContent = { Text(stringResource(entry.titleRes)) },
+                        trailingContent = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                            )
+                        },
+                    )
+                }
+            },
         )
     }
+}
+
+/** 联系人页「特别关心」置顶分区标题。 */
+@Composable
+private fun ContactsSectionHeaderMaterial(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmallEmphasized,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp),
+    )
 }
 
 /** 联系人页字母分组头（@ 成员 Sheet 复用同一视觉）。 */
@@ -305,9 +440,14 @@ internal fun ContactsLetterHeaderMaterial(letter: Char) {
     )
 }
 
-/** 单条联系人行：44dp 头像 + 昵称 + 签名 + VIP 标签。 */
+/** 单条联系人行：44dp 头像 + 昵称 + 签名 + 特别关心/ VIP 标签。长按切换置顶特别关心。 */
 @Composable
-internal fun ContactListRowMaterial(contact: ContactItem, onClick: () -> Unit) {
+internal fun ContactListRowMaterial(
+    contact: ContactItem,
+    pinned: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+) {
     val colorScheme = MaterialTheme.colorScheme
     val supporting: (@Composable () -> Unit)? = if (contact.signature.isNotBlank()) {
         {
@@ -320,13 +460,26 @@ internal fun ContactListRowMaterial(contact: ContactItem, onClick: () -> Unit) {
     } else {
         null
     }
-    val trailing: (@Composable () -> Unit)? = if (contact.isVip) {
+    val trailing: (@Composable () -> Unit)? = if (pinned || contact.isVip) {
         {
-            StatusTag(
-                label = stringResource(R.string.contacts_vip),
-                backgroundColor = colorScheme.tertiaryContainer,
-                contentColor = colorScheme.onTertiaryContainer,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (pinned) {
+                    Icon(
+                        imageVector = Icons.Filled.Favorite,
+                        contentDescription = stringResource(R.string.contacts_special_care),
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                if (contact.isVip) {
+                    if (pinned) Spacer(Modifier.size(6.dp))
+                    StatusTag(
+                        label = stringResource(R.string.contacts_vip),
+                        backgroundColor = colorScheme.tertiaryContainer,
+                        contentColor = colorScheme.onTertiaryContainer,
+                    )
+                }
+            }
         }
     } else {
         null
@@ -334,6 +487,7 @@ internal fun ContactListRowMaterial(contact: ContactItem, onClick: () -> Unit) {
 
     SegmentedListItem(
         onClick = onClick,
+        onLongClick = onLongClick,
         leadingContent = {
             ChatAvatar(
                 name = contact.name,
