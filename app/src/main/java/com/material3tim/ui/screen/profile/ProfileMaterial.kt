@@ -16,27 +16,19 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.Badge
-import androidx.compose.material.icons.filled.Cake
-import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VolunteerActivism
-import androidx.compose.material.icons.filled.Wc
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -108,61 +100,6 @@ fun ProfileMaterial(
             ProfileHeaderMaterial(
                 profile = profile,
                 onEditClick = { navigator.push(Route.EditProfile) },
-            )
-            // 真实资料字段（宿主由 loadSelfProfile 填充；取不到显示「未设置」）。
-            SegmentedColumn(
-                content = listOf(
-                    {
-                        ProfileInfoRowMaterial(
-                            icon = Icons.Filled.Badge,
-                            label = stringResource(R.string.contact_qid),
-                            value = profile.qid,
-                        )
-                    },
-                    {
-                        ProfileInfoRowMaterial(
-                            icon = Icons.Filled.Wc,
-                            label = stringResource(R.string.edit_profile_gender),
-                            value = when (profile.gender) {
-                                1 -> stringResource(R.string.gender_male)
-                                2 -> stringResource(R.string.gender_female)
-                                else -> ""
-                            },
-                        )
-                    },
-                    {
-                        ProfileInfoRowMaterial(
-                            icon = Icons.Filled.Cake,
-                            label = stringResource(R.string.contact_age),
-                            value = if (profile.age > 0) {
-                                stringResource(R.string.contact_age_years, profile.age)
-                            } else {
-                                ""
-                            },
-                        )
-                    },
-                    {
-                        ProfileInfoRowMaterial(
-                            icon = Icons.Filled.Place,
-                            label = stringResource(R.string.edit_profile_region),
-                            value = profile.region,
-                        )
-                    },
-                    {
-                        ProfileInfoRowMaterial(
-                            icon = Icons.Filled.Phone,
-                            label = stringResource(R.string.contact_phone),
-                            value = profile.phone,
-                        )
-                    },
-                    {
-                        ProfileInfoRowMaterial(
-                            icon = Icons.Filled.Email,
-                            label = stringResource(R.string.contact_email),
-                            value = profile.email,
-                        )
-                    },
-                )
             )
             SegmentedColumn(
                 content = listOf(
@@ -292,36 +229,6 @@ private fun ProfileHeaderMaterial(
             }
         }
     }
-}
-
-@Composable
-private fun ProfileInfoRowMaterial(
-    icon: ImageVector,
-    label: String,
-    value: String,
-) {
-    val notSet = stringResource(R.string.contact_not_set)
-    SegmentedListItem(
-        leadingContent = {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp),
-            )
-        },
-        headlineContent = { Text(text = label) },
-        trailingContent = {
-            Text(
-                text = value.ifBlank { notSet },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 190.dp),
-            )
-        },
-    )
 }
 
 @Composable
