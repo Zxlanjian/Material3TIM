@@ -113,6 +113,7 @@ import com.material3tim.ui.component.miuix.glass.LocalPageBackdrop
 import com.material3tim.ui.component.miuix.glass.GlassMenuHost
 import com.material3tim.ui.component.miuix.glass.GlassMenuState
 import com.material3tim.ui.component.miuix.glass.LocalGlassMenu
+import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import com.material3tim.ui.navigation3.LocalNavigator
 import com.material3tim.ui.theme.LocalEnableBlur
 import com.material3tim.ui.navigation3.Route
@@ -420,7 +421,9 @@ fun ChatImageScreen(
                         onClick = entry.onClick,
                     )
                 },
-                backdrop = backdrop,
+                // 黑底图片查看器：不让菜单采样纯黑 backdrop（玻璃边缘在纯黑底上发灰），
+                // 改走不透明容器色回退，与 ChatCardActionMenu 的常规菜单观感一致。
+                backdrop = null,
                 onDismiss = { menuVisible = false },
             )
         }
@@ -609,7 +612,12 @@ fun ChatImageScreen(
             }
 
             if (uiMode == UiMode.Miuix) {
-                GlassMenuHost(glassMenu)
+                // 黑底全屏查看器里默认玻璃阴影（offsetY + dispersion）会沿卡片左/下缘露出灰边，
+                // 关闭菜单阴影，避免与白色圆角卡片错位。
+                GlassMenuHost(
+                    state = glassMenu,
+                    visuals = GlassPopupDefaults.visuals(shadow = null),
+                )
             }
         }
     }

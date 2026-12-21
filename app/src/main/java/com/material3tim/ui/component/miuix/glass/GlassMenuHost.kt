@@ -14,7 +14,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassPopup
 import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
+import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.GlassPopupVisuals
 import top.yukonga.miuix.kmp.glass.GlassTransformPopup
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -186,9 +188,15 @@ val LocalGlassMenu = compositionLocalOf<GlassMenuState?> { null }
  *   **预测性返回跟手动画由组件内部完成**（返回手势进度直接映射到面板回缩），不受控件矩形干扰；
  * - anchor == null：`GlassPopup(anchorBounds = Rect)` 兜底（无 morph，不崩溃）；
  * - 不做全屏压暗；退场期间保留 anchor/entries，内容不闪空。
+ *
+ * @param visuals 菜单浮层视觉参数，默认 [GlassPopupDefaults.visuals]（与组件默认一致）；
+ *   需要关闭阴影的页面可传 `GlassPopupDefaults.visuals(shadow = null)`。
  */
 @Composable
-fun BoxScope.GlassMenuHost(state: GlassMenuState) {
+fun BoxScope.GlassMenuHost(
+    state: GlassMenuState,
+    visuals: GlassPopupVisuals = GlassPopupDefaults.visuals(),
+) {
     val anchor = state.anchor
     if (anchor != null) {
         // 新 anchor 第一次组合时 show=false；等这一帧真正完成组合后，下一帧再置 visible=true，
@@ -206,6 +214,7 @@ fun BoxScope.GlassMenuHost(state: GlassMenuState) {
             backdrop = state.backdrop,
             anchorContent = {},
             simplified = true,
+            visuals = visuals,
         ) {
             state.entries.forEach { entry -> GlassMenuItem(entry, state) }
         }
@@ -215,6 +224,7 @@ fun BoxScope.GlassMenuHost(state: GlassMenuState) {
             onDismissRequest = { state.dismiss() },
             anchorBounds = state.anchorBounds,
             backdrop = state.backdrop,
+            visuals = visuals,
         ) {
             state.entries.forEach { entry -> GlassMenuItem(entry, state) }
         }
