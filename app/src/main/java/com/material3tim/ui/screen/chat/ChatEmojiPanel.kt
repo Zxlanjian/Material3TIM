@@ -474,6 +474,7 @@ internal fun ChatEmojiPanelMaterial(
                 // 表情包页有自己的分类层（收藏/全部），单独补底部 margin。
                 .padding(top = 10.dp),
         ) {
+            // 只剩一个页签时不显示标题栏（整个 Tab 行隐藏，不留空白）。
             when {
                 visibleTabs.size >= 2 -> EmojiTabRowMaterial(
                     selected = effectiveTab ?: ChatEmojiPanelTab.Stickers,
@@ -481,25 +482,14 @@ internal fun ChatEmojiPanelMaterial(
                     tabs = visibleTabs,
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
-                visibleTabs.size == 1 -> Box(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = stringResource(visibleTabs.first().labelRes),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colorScheme.onSurface,
-                    )
-                }
-                else -> Text(
+                visibleTabs.isEmpty() -> Text(
                     text = stringResource(R.string.custom_emoji_all_hidden),
                     style = MaterialTheme.typography.bodyMedium,
                     color = colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
-            Spacer(Modifier.height(8.dp))
+            if (visibleTabs.isNotEmpty()) Spacer(Modifier.height(8.dp))
             when (effectiveTab) {
                 ChatEmojiPanelTab.Emoji -> EmojiGridMaterial(
                     onEmojiClick = composer::appendEmoji,
@@ -823,31 +813,15 @@ private fun StickerTabMaterial(
         } else {
             Box(Modifier.fillMaxWidth().weight(1f))
         }
-        Spacer(Modifier.height(6.dp))
-        when {
-            visibleBottomTabs.size >= 2 -> EmojiBottomRowMaterial(
+        // 只剩一个底部页签时不显示标题栏（整个 Tab 行隐藏，不留空白）。
+        if (visibleBottomTabs.size >= 2) {
+            Spacer(Modifier.height(6.dp))
+            EmojiBottomRowMaterial(
                 selectedTab = effectiveBottomTab ?: STICKER_TAB_FAVORITES,
                 onSelect = { bottomTab = it },
                 tabs = visibleBottomTabs,
                 modifier = Modifier.padding(horizontal = 12.dp),
             )
-            visibleBottomTabs.size == 1 -> Box(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(
-                        if (visibleBottomTabs.first() == STICKER_TAB_FAVORITES) {
-                            R.string.emoji_favorites
-                        } else {
-                            R.string.emoji_all_packs
-                        }
-                    ),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
         }
     }
 }
@@ -1357,6 +1331,7 @@ internal fun ChatEmojiPanelMiuix(
                 .padding(top = 10.dp),
         ) {
             val visibleLabels = visibleTabs.map { stringResource(it.labelRes) }
+            // 只剩一个页签时不显示标题栏（整个 Tab 行隐藏，不留空白）。
             when {
                 visibleTabs.size >= 2 -> {
                     val selectedVisibleIndex = visibleTabs.indexOf(effectiveTab).coerceAtLeast(0)
@@ -1383,25 +1358,14 @@ internal fun ChatEmojiPanelMiuix(
                         )
                     }
                 }
-                visibleTabs.size == 1 -> Box(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    MiuixText(
-                        text = stringResource(visibleTabs.first().labelRes),
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colorScheme.onSurface,
-                    )
-                }
-                else -> MiuixText(
+                visibleTabs.isEmpty() -> MiuixText(
                     text = stringResource(R.string.custom_emoji_all_hidden),
                     fontSize = 14.sp,
                     color = colorScheme.onSurfaceVariantSummary,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
-            Spacer(Modifier.height(8.dp))
+            if (visibleTabs.isNotEmpty()) Spacer(Modifier.height(8.dp))
             when (effectiveTab) {
                 ChatEmojiPanelTab.Emoji -> EmojiGridMiuix(
                     onEmojiClick = composer::appendEmoji,
@@ -1598,48 +1562,30 @@ private fun StickerTabMiuix(
         } else {
             Box(Modifier.fillMaxWidth().weight(1f))
         }
-        Spacer(Modifier.height(6.dp))
-        when {
-            visibleBottomTabs.size >= 2 -> {
-                val selectedBottomIndex = visibleBottomTabs.indexOf(effectiveBottomTab).coerceAtLeast(0)
-                if (backdrop != null) {
-                    // 同上层 Tab：面板级玻璃分段 Tab（采样面板底色，不采样自身）。
-                    GlassSegmentedTabRow(
-                        tabs = bottomLabels,
-                        selectedIndex = selectedBottomIndex,
-                        onSelect = { index ->
-                            bottomTab = visibleBottomTabs.getOrElse(index) { STICKER_TAB_FAVORITES }
-                        },
-                        backdrop = backdrop,
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                    )
-                } else {
-                    // 回退：关闭模糊 / 设备不支持 runtime shader → 原 Miuix TabRow。
-                    TabRow(
-                        tabs = bottomLabels,
-                        selectedTabIndex = selectedBottomIndex,
-                        onTabSelected = { index ->
-                            bottomTab = visibleBottomTabs.getOrElse(index) { STICKER_TAB_FAVORITES }
-                        },
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                    )
-                }
-            }
-            visibleBottomTabs.size == 1 -> Box(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                MiuixText(
-                    text = stringResource(
-                        if (visibleBottomTabs.first() == STICKER_TAB_FAVORITES) {
-                            R.string.emoji_favorites
-                        } else {
-                            R.string.emoji_all_packs
-                        }
-                    ),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colorScheme.onSurface,
+        // 只剩一个底部页签时不显示标题栏（整个 Tab 行隐藏，不留空白）。
+        if (visibleBottomTabs.size >= 2) {
+            Spacer(Modifier.height(6.dp))
+            val selectedBottomIndex = visibleBottomTabs.indexOf(effectiveBottomTab).coerceAtLeast(0)
+            if (backdrop != null) {
+                // 同上层 Tab：面板级玻璃分段 Tab（采样面板底色，不采样自身）。
+                GlassSegmentedTabRow(
+                    tabs = bottomLabels,
+                    selectedIndex = selectedBottomIndex,
+                    onSelect = { index ->
+                        bottomTab = visibleBottomTabs.getOrElse(index) { STICKER_TAB_FAVORITES }
+                    },
+                    backdrop = backdrop,
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+            } else {
+                // 回退：关闭模糊 / 设备不支持 runtime shader → 原 Miuix TabRow。
+                TabRow(
+                    tabs = bottomLabels,
+                    selectedTabIndex = selectedBottomIndex,
+                    onTabSelected = { index ->
+                        bottomTab = visibleBottomTabs.getOrElse(index) { STICKER_TAB_FAVORITES }
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp),
                 )
             }
         }
