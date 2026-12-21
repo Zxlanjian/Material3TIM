@@ -1316,7 +1316,7 @@ internal fun ChatEmojiPanelMiuix(
                                     colors = blurColors,
                                 )
                             } else {
-                                Modifier.background(colorScheme.surfaceContainerLow)
+                                Modifier.background(colorScheme.surface)
                             }
                         )
                 }

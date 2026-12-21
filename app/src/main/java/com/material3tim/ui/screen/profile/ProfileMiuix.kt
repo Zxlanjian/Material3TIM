@@ -99,7 +99,20 @@ fun ProfileMiuix(
             contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout)
                 .only(WindowInsetsSides.Horizontal),
         ) { innerPadding ->
-            LazyColumn(
+                // 真实资料字段（宿主由 loadSelfProfile 填充；取不到显示「未设置」）。
+    val notSet = stringResource(R.string.contact_not_set)
+    val genderText = when (profile.gender) {
+        1 -> stringResource(R.string.gender_male)
+        2 -> stringResource(R.string.gender_female)
+        else -> ""
+    }
+    val ageText = if (profile.age > 0) {
+        stringResource(R.string.contact_age_years, profile.age)
+    } else {
+        ""
+    }
+
+LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .fillMaxHeight()
@@ -127,18 +140,6 @@ fun ProfileMiuix(
                             .padding(horizontal = 12.dp)
                             .padding(top = 12.dp),
                     )
-                }
-                // 真实资料字段（宿主由 loadSelfProfile 填充；取不到显示「未设置」）。
-                val notSet = stringResource(R.string.contact_not_set)
-                val genderText = when (profile.gender) {
-                    1 -> stringResource(R.string.gender_male)
-                    2 -> stringResource(R.string.gender_female)
-                    else -> ""
-                }
-                val ageText = if (profile.age > 0) {
-                    stringResource(R.string.contact_age_years, profile.age)
-                } else {
-                    ""
                 }
                 groupedCardItems(
                     keyPrefix = "profileInfo",

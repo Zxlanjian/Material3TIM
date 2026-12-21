@@ -183,6 +183,24 @@ fun ContactsPagerMiuix(
             onClick = { navigator.push(entry.route) },
         )
     }
+    val plusOverlayEntries = listOf(
+        DropdownEntry(
+            items = plusEntries.map { entry ->
+                DropdownItem(
+                    text = stringResource(entry.labelRes),
+                    icon = { modifier ->
+                        Icon(
+                            imageVector = entry.icon,
+                            contentDescription = null,
+                            tint = colorScheme.onSurface,
+                            modifier = modifier.size(22.dp),
+                        )
+                    },
+                    onClick = { navigator.push(entry.route) },
+                )
+            },
+        ),
+    )
 
     // 列表槽位与 LazyColumn 实际 item 顺序一一对应，用于索引条定位与当前字母高亮。
     val slots = remember(pinned, groups) {
@@ -253,26 +271,7 @@ fun ContactsPagerMiuix(
                         )
                     } else {
                         OverlayIconDropdownMenu(
-                            entries = listOf(
-                                DropdownEntry(
-                                    items = plusEntries.map { entry ->
-                                        DropdownItem(
-                                            text = stringResource(entry.labelRes),
-                                            icon = {
-                                                { modifier ->
-                                                    Icon(
-                                                        imageVector = entry.icon,
-                                                        contentDescription = null,
-                                                        tint = colorScheme.onSurface,
-                                                        modifier = modifier.size(22.dp),
-                                                    )
-                                                }
-                                            },
-                                            onClick = { navigator.push(entry.route) },
-                                        )
-                                    },
-                                ),
-                            ),
+                            entries = plusOverlayEntries,
                         ) {
                             Icon(
                                 imageVector = MiuixIcons.Symbol.Add.toImageVector(),
