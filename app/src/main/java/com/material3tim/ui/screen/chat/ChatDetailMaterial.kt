@@ -984,6 +984,9 @@ internal fun ChatDetailMaterial(
                         panelSlotBackground = if (enableBlur && chatCustom.panelProgressiveBlur) {
                             androidx.compose.ui.graphics.Color.Transparent
                         } else null,
+                        // 统一渐进模糊：输入栏与面板合并成一整块玻璃，面板自身不再绘制模糊/底色/圆角。
+                        unifiedGlassBackdrop = if (enableBlur && chatCustom.panelProgressiveBlur) composerBackdrop else null,
+                        unifiedGlassTint = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.30f),
                             bandColor = MaterialTheme.colorScheme.surface,
                             reply = { target ->
                                 AnimatedReplyBar(target = target) { t ->
@@ -2870,6 +2873,8 @@ private fun ChatInputBarMaterial(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val hideVoice = LocalChatCustomization.current.hideVoiceButton
+    // 统一渐进模糊模式下输入栏已坐在统一玻璃块里，胶囊不再叠不透明底色。
+    val unifiedGlass = LocalChatComposerUnifiedGlass.current
     // @/面板打开时收键盘 + 清焦点（标准做法），其余 IME 逻辑交给 ChatImeController。
     val attachOpen = composer.panel == ChatPanel.Attach
     val emojiOpen = composer.panel == ChatPanel.Emoji
@@ -2926,7 +2931,11 @@ private fun ChatInputBarMaterial(
                 // 多行每行增量 = 字体盒高（textStyle lineHeight=Unspecified 后 ≈18.75dp），见 textStyle 注释。
                 .height(56.dp + ((lineCount.coerceIn(1, 4) - 1) * 18.75).dp),
             shape = RoundedCornerShape(28.dp),
-            color = colorScheme.surfaceContainerHighest,
+            color = if (unifiedGlass) {
+                colorScheme.surfaceContainerHighest.copy(alpha = 0.35f)
+            } else {
+                colorScheme.surfaceContainerHighest
+            },
             contentColor = colorScheme.onSurface,
         ) {
             Row(
