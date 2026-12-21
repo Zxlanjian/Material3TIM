@@ -21,6 +21,7 @@ import com.material3tim.data.model.PendingImage
 import com.material3tim.data.model.ChatMessageType
 import com.material3tim.data.model.ChatPart
 import com.material3tim.data.model.ChatPartKind
+import com.material3tim.data.model.cleanDisplayName
 import com.material3tim.data.model.QqFaceEmoji
 import com.material3tim.data.model.ChatPreviewTag
 import com.material3tim.data.model.SuperEmojiItem
@@ -4944,16 +4945,67 @@ internal object TimBridge {
             val mobileQQClass = Class.forName("mqq.app.MobileQQ", false, cl)
             val mobileQQ = mobileQQClass.getField("sMobileQQ").get(null) ?: return null
             val runtime = mobileQQClass.getMethod("peekAppRuntime").invoke(mobileQQ) ?: return null
-            val nickname = runCatching {
+            val runtimeNick = runCatching {
                 runtime.javaClass.getMethod("getCurrentNickname").invoke(runtime) as? String
-            }.getOrNull()?.takeIf { it.isNotBlank() } ?: "TIM 用户"
+            }.getOrNull()
             val uin = myUin ?: ""
+            val selfUid = myUid.orEmpty()
+            // 内核资料：core.nick/remark + base.longNick/phone/email/qid/sex/age（取不到保持空/0）。
+            var coreNick: String? = null
+            var coreRemark: String? = null
+            var longNick = ""
+            var phone = ""
+            var email = ""
+            var qid = ""
+            var sex = 0
+            var age = 0
+            if (selfUid.isNotBlank()) {
+                runCatching {
+                    val service = profileService ?: return@runCatching
+                    @Suppress("UNCHECKED_CAST")
+                    val infos = service.javaClass
+                        .getMethod("getCoreAndBaseInfo", String::class.java, ArrayList::class.java)
+                        .invoke(service, "", ArrayList<String>().apply { add(selfUid) }) as? Map<*, *>
+                    val info = infos?.get(selfUid) ?: return@runCatching
+                    invokeGetter(info, "getCoreInfo")?.let { core ->
+                        coreNick = (invokeGetter(core, "getNick") as? String)?.takeIf { it.isNotBlank() }
+                        coreRemark = (invokeGetter(core, "getRemark") as? String)?.takeIf { it.isNotBlank() }
+                    }
+                    invokeGetter(info, "getBaseInfo")?.let { base ->
+                        longNick = (invokeGetter(base, "getLongNick") as? String).orEmpty()
+                        phone = (invokeGetter(base, "getPhoneNum") as? String).orEmpty()
+                        email = (invokeGetter(base, "getEMail") as? String).orEmpty()
+                        qid = (invokeGetter(base, "getQid") as? String).orEmpty()
+                        sex = (invokeGetter(base, "getSex") as? Number)?.toInt() ?: 0
+                        age = (invokeGetter(base, "getAge") as? Number)?.toInt() ?: 0
+                    }
+                }.onFailure {
+                    Log.w(TAG, "loadSelfProfile profileService failed: ${it.javaClass.simpleName} ${it.message}")
+                }
+            }
+            val nickname = cleanDisplayName(
+                coreNick,
+                cleanDisplayName(
+                    coreRemark,
+                    cleanDisplayName(runtimeNick, "TIM 用户", uin, selfUid),
+                    uin,
+                    selfUid,
+                ),
+                uin,
+                selfUid,
+            )
             UserProfile(
                 name = nickname,
                 timId = uin,
-                signature = "这个人很懒，什么都没有留下",
+                signature = longNick,
                 avatarSeed = ((uin.toLongOrNull() ?: 0L).toInt() and 0x7fffffff),
                 avatarPath = selfAvatarPath(big = false),
+                remark = coreRemark.orEmpty(),
+                phone = phone,
+                email = email,
+                gender = sex,
+                age = age,
+                qid = qid,
             )
         } catch (t: Throwable) {
             Log.w(TAG, "loadSelfProfile failed: ${t.javaClass.simpleName} ${t.message}")
@@ -8720,6 +8772,9 @@ internal object TimBridge {
         var signature: String? = null
         var phone: String? = null
         var email: String? = null
+        var sex = 0
+        var age = 0
+        var qid = ""
         var uin = uinForUid(uid)
         runCatching {
             val service = profileService ?: return@runCatching
@@ -8743,12 +8798,22 @@ internal object TimBridge {
                 signature = invokeGetter(base, "getLongNick") as? String
                 phone = invokeGetter(base, "getPhoneNum") as? String
                 email = invokeGetter(base, "getEMail") as? String
+                qid = (invokeGetter(base, "getQid") as? String).orEmpty()
+                sex = (invokeGetter(base, "getSex") as? Number)?.toInt() ?: 0
+                age = (invokeGetter(base, "getAge") as? Number)?.toInt() ?: 0
             }
         }
-        val displayName = remark?.takeIf { it.isNotBlank() }
-            ?: nick?.takeIf { it.isNotBlank() }
-            ?: contact?.name
-            ?: "好友"
+        val displayName = cleanDisplayName(
+            remark,
+            cleanDisplayName(
+                nick,
+                cleanDisplayName(contact?.name, "好友", uin.toString(), uid),
+                uin.toString(),
+                uid,
+            ),
+            uin.toString(),
+            uid,
+        )
         val avatar = contact?.avatarPath ?: userAvatarPath(uid, uin)
         if (contact == null) {
             contact = ContactItem(
@@ -8774,6 +8839,9 @@ internal object TimBridge {
             region = "",
             tags = emptyList(),
             chatId = chatId,
+            gender = sex,
+            age = age,
+            qid = qid,
         )
     }
 
@@ -8889,6 +8957,11 @@ internal object TimBridge {
             var nick: String? = null
             var remark: String? = null
             var signature = ""
+            var phone = ""
+            var email = ""
+            var sex = 0
+            var age = 0
+            var qid = ""
             var kernelIsBuddy = false
             runCatching {
                 val service = profileService ?: return@runCatching
@@ -8908,6 +8981,11 @@ internal object TimBridge {
                     val base = invokeGetter(info, "getBaseInfo")
                     if (base != null) {
                         signature = (invokeGetter(base, "getLongNick") as? String).orEmpty()
+                        phone = (invokeGetter(base, "getPhoneNum") as? String).orEmpty()
+                        email = (invokeGetter(base, "getEMail") as? String).orEmpty()
+                        qid = (invokeGetter(base, "getQid") as? String).orEmpty()
+                        sex = (invokeGetter(base, "getSex") as? Number)?.toInt() ?: 0
+                        age = (invokeGetter(base, "getAge") as? Number)?.toInt() ?: 0
                     }
                     kernelIsBuddy = (invokeGetter(info, "getIsBuddy") as? Boolean) == true
                 }
@@ -8930,10 +9008,19 @@ internal object TimBridge {
                             ?.any { it.id == "tim_friend_$targetUid" } == true)
                 }.getOrDefault(false)
             }
-            val displayName = targetMember?.name?.takeIf { it.isNotBlank() }
-                ?: remark
-                ?: nick
-                ?: (if (targetUin != 0L) targetUin.toString() else targetUid)
+            // 显示名逐级过滤占位名（纯数字 / uin / uid / 「我」等），都不可用时留空由 UI 兜底。
+            val idUin = if (targetUin != 0L) targetUin.toString() else ""
+            val displayName = cleanDisplayName(
+                targetMember?.name,
+                cleanDisplayName(
+                    remark,
+                    cleanDisplayName(nick, "", idUin, targetUid),
+                    idUin,
+                    targetUid,
+                ),
+                idUin,
+                targetUid,
+            )
             val avatar = targetMember?.avatarPath ?: userAvatarPath(targetUid, targetUin)
             val avatarSeed = seedFor(targetUin, targetUid.hashCode() and 0x7fffffff)
             val contact = ContactItem(
@@ -8958,6 +9045,12 @@ internal object TimBridge {
                 groupCode = if (groupCode != 0L) groupCode.toString() else "",
                 myRole = myRole,
                 targetMember = targetMember,
+                remark = remark.orEmpty(),
+                phone = phone,
+                email = email,
+                gender = sex,
+                age = age,
+                qid = qid,
             )
             Log.i(
                 TAG,
@@ -9024,14 +9117,16 @@ internal object TimBridge {
             "我"
         } else {
             // 「QQ用户」是服务器塞的默认 remark（bot/陌生人都可能有），不是真实备注——
-            // 不能让它遮住真名（bot 的 nick=该隐 被显示成 QQ用户 的根因）。
+            // 不能让它遮住真名（bot 的 nick=该隐 被显示成 QQ用户 的根因）；
+            // 同时过滤纯数字 / uin / uid，避免发送者名称显示成 QQ 号。
+            val senderUinText = if (senderUin != 0L) senderUin.toString() else ""
             listOf(
-                (invokeGetter(record, "getSendRemarkName") as? String)
-                    ?.takeIf { it.isNotBlank() && !isDefaultQQUserRemark(it) },
+                invokeGetter(record, "getSendRemarkName") as? String,
                 invokeGetter(record, "getSendMemberName") as? String,
                 invokeGetter(record, "getSendNickName") as? String,
                 invokeGetter(record, "getPeerName") as? String,
-            ).firstOrNull { !it.isNullOrBlank() } ?: "对方"
+            ).map { cleanDisplayName(it, "", senderUinText, senderUid) }
+                .firstOrNull { it.isNotEmpty() } ?: "对方"
         }
         val recordSeq = (invokeGetter(record, "getMsgSeq") as? Number)?.toLong() ?: 0L
         val elements = invokeGetter(record, "getElements") as? List<*> ?: emptyList<Any?>()
@@ -13280,7 +13375,14 @@ internal object TimBridge {
             val card = (invokeGetter(info, "getCardName") as? String)?.takeIf { it.isNotBlank() }
             val nick = (invokeGetter(info, "getNick") as? String)?.takeIf { it.isNotBlank() }
             val remark = (invokeGetter(info, "getRemark") as? String)?.takeIf { it.isNotBlank() }
-            val name = card ?: remark ?: nick ?: (if (uin != 0L) uin.toString() else uid)
+            // 群名片/备注/昵称逐级过滤纯数字与 uin/uid，避免成员名显示成 QQ 号。
+            val idUin = if (uin != 0L) uin.toString() else ""
+            val name = cleanDisplayName(
+                card,
+                cleanDisplayName(remark, cleanDisplayName(nick, "", idUin, uid), idUin, uid),
+                idUin,
+                uid,
+            )
             val flag = (invokeGetter(info, "getMemberFlag") as? Number)?.toInt() ?: 0
             // 角色唯一可靠来源：MemberInfo.role（MemberRole：UNSPECIFIED=0/STRANGER=1/MEMBER=2/ADMIN=3/OWNER=4）。
             // memberFlag 位在真机上不可靠（管理员也置位），不再用 flag 猜测 owner/admin。
@@ -23426,12 +23528,14 @@ internal object TimBridge {
         val senderUin = (invokeGetter(record, "getSenderUin") as? Number)?.toLong() ?: 0L
         val isMe = (myUid != null && senderUid == myUid) ||
             (senderUin != 0L && senderUin.toString() == myUin)
+        val senderUinText = if (senderUin != 0L) senderUin.toString() else ""
         val sender = listOf(
             invokeGetter(record, "getSendRemarkName") as? String,
             invokeGetter(record, "getSendMemberName") as? String,
             invokeGetter(record, "getSendNickName") as? String,
             invokeGetter(record, "getPeerName") as? String,
-        ).firstOrNull { !it.isNullOrBlank() } ?: "对方"
+        ).map { cleanDisplayName(it, "", senderUinText, senderUid) }
+            .firstOrNull { it.isNotEmpty() } ?: "对方"
         @Suppress("UNCHECKED_CAST")
         val elements = invokeGetter(record, "getElements") as? List<*> ?: emptyList<Any?>()
         var summary = ""
