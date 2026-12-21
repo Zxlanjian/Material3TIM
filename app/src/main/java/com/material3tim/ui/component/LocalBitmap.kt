@@ -27,12 +27,13 @@ object LocalImageCache {
      */
     private const val MAX_BYTES = 32L * 1024 * 1024
 
-    private fun key(path: String, maxDimension: Int): String {
+    private fun key(path: String, maxDimension: Int, variant: String = ""): String {
         // 文件可能被 TIM 覆盖写入（头像更新/换账号复用同一路径）：key 带上 mtime+size，
         // 文件变化后自动 miss 并重新解码，避免一直用旧 bitmap。
+        // variant 用于区分同一文件的不同裁剪/解码方式（如长图顶部裁剪）。
         val file = java.io.File(path)
         val stamp = if (file.isFile) "${file.lastModified()}:${file.length()}" else "0:0"
-        return "$path@$maxDimension@$stamp"
+        return "$path@$maxDimension@$variant@$stamp"
     }
 
     private fun bytesOf(bitmap: ImageBitmap): Long =
@@ -41,12 +42,12 @@ object LocalImageCache {
     private val cache = LinkedHashMap<String, ImageBitmap>(16, 0.75f, true)
     private var usedBytes = 0L
 
-    fun get(path: String, maxDimension: Int): ImageBitmap? = synchronized(cache) {
-        cache[key(path, maxDimension)]
+    fun get(path: String, maxDimension: Int, variant: String = ""): ImageBitmap? = synchronized(cache) {
+        cache[key(path, maxDimension, variant)]
     }
 
-    fun put(path: String, maxDimension: Int, bitmap: ImageBitmap) = synchronized(cache) {
-        val k = key(path, maxDimension)
+    fun put(path: String, maxDimension: Int, bitmap: ImageBitmap, variant: String = "") = synchronized(cache) {
+        val k = key(path, maxDimension, variant)
         cache.put(k, bitmap)?.let { usedBytes -= bytesOf(it) }
         usedBytes += bytesOf(bitmap)
         val iterator = cache.entries.iterator()
@@ -62,6 +63,89 @@ object LocalImageCache {
         usedBytes = 0L
     }
 }
+
+/**
+ * 长图缩略图：按宽度采样并只解码顶部 [cropAspect]（宽/高）对应的区域，
+ * 避免 `rememberLocalImage` 用高度限制采样导致 1080×15000 长图被压成 67×937 糊图，
+ * 也避免整张长图上传 GPU 纹理（超出 4096 上限）。
+ */
+@Composable
+fun rememberLocalLongImage(
+    path: String?,
+    cropAspect: Float,
+    maxWidth: Int = 720,
+): ImageBitmap? {
+    if (path.isNullOrBlank()) return null
+    val variant = "top:${"%.3f".format(java.util.Locale.ROOT, cropAspect)}"
+    var image by remember(path, maxWidth, variant) {
+        mutableStateOf(LocalImageCache.get(path, maxWidth, variant))
+    }
+    LaunchedEffect(path, maxWidth, variant) {
+        if (image != null) return@LaunchedEffect
+        val decoded = withContext(Dispatchers.IO) { decodeFileTopCrop(path, maxWidth, cropAspect) }
+        if (decoded != null) {
+            LocalImageCache.put(path, maxWidth, decoded, variant)
+            image = decoded
+        }
+    }
+    return image
+}
+
+/** 只读已缓存的长图顶部裁剪位图（滚动中延迟新图加载用）。 */
+@Composable
+fun rememberCachedLocalLongImage(
+    path: String?,
+    cropAspect: Float,
+    maxWidth: Int = 720,
+): ImageBitmap? = remember(path, maxWidth, cropAspect) {
+    if (path.isNullOrBlank()) {
+        null
+    } else {
+        val variant = "top:${"%.3f".format(java.util.Locale.ROOT, cropAspect)}"
+        LocalImageCache.get(path, maxWidth, variant)
+    }
+}
+
+private fun decodeFileTopCrop(path: String, maxWidth: Int, cropAspect: Float): ImageBitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    val srcW = bounds.outWidth
+    val srcH = bounds.outHeight
+    if (srcW <= 0 || srcH <= 0) return null
+    val cropH = (srcW / cropAspect.coerceAtLeast(0.1f)).toInt().coerceIn(1, srcH)
+    var sample = 1
+    // 按宽采样：保证解码宽度不小于目标宽度，长图顶部细节不糊。
+    if (maxWidth > 0) {
+        while (srcW / (sample * 2) >= maxWidth && sample < 16) sample *= 2
+    }
+    // 再按像素预算兜底，防止极端宽图解码过大。
+    while ((srcW / sample).toLong() * (cropH / sample).coerceAtLeast(1).toLong() > 4_000_000L && sample < 16) {
+        sample *= 2
+    }
+    val options = BitmapFactory.Options().apply {
+        inSampleSize = sample
+        inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
+    }
+    val regionBitmap = runCatching {
+        val decoder = android.graphics.BitmapRegionDecoder.newInstance(path, false)
+        try {
+            decoder.decodeRegion(android.graphics.Rect(0, 0, srcW, cropH), options)
+        } finally {
+            decoder.recycle()
+        }
+    }.getOrNull()
+    val bitmap = regionBitmap ?: run {
+        // 极少见格式不支持区域解码：兜底整图解码，但额外限制高度不超过 GPU 纹理上限附近。
+        var fallbackSample = sample
+        while (srcH / fallbackSample > 4096 && fallbackSample < 32) fallbackSample *= 2
+        val fallbackOptions = BitmapFactory.Options().apply {
+            inSampleSize = fallbackSample
+            inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
+        }
+        BitmapFactory.decodeFile(path, fallbackOptions)
+    }
+    bitmap?.asImageBitmap()
+}.getOrNull()
 
 /** 读取本地图片；[maxDimension] 限制解码后的最大边长，避免大图占内存。 */
 @Composable
