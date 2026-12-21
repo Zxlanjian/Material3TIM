@@ -9,6 +9,7 @@ internal enum class CustomSliderKind {
     BubbleCorner,
     SenderNameScale,
     MessageTextScale,
+    ForwardCardScale,
     EmojiHeight,
 }
 
@@ -16,6 +17,7 @@ internal fun CustomSliderKind.value(custom: ChatCustomizationState): Float = whe
     CustomSliderKind.BubbleCorner -> custom.bubbleCornerDp
     CustomSliderKind.SenderNameScale -> custom.senderNameScale
     CustomSliderKind.MessageTextScale -> custom.messageTextScale
+    CustomSliderKind.ForwardCardScale -> custom.forwardCardScale
     CustomSliderKind.EmojiHeight -> custom.emojiHeightDp
 }
 
@@ -23,6 +25,7 @@ internal fun CustomSliderKind.range(): ClosedFloatingPointRange<Float> = when (t
     CustomSliderKind.BubbleCorner -> 0f..32f
     CustomSliderKind.SenderNameScale -> 0.8f..1.6f
     CustomSliderKind.MessageTextScale -> 0.8f..1.5f
+    CustomSliderKind.ForwardCardScale -> 0.7f..1.4f
     CustomSliderKind.EmojiHeight -> 180f..600f
 }
 
@@ -30,11 +33,14 @@ internal fun CustomSliderKind.titleRes(): Int = when (this) {
     CustomSliderKind.BubbleCorner -> com.material3tim.R.string.custom_bubble_corner_value
     CustomSliderKind.SenderNameScale -> com.material3tim.R.string.custom_scale_value
     CustomSliderKind.MessageTextScale -> com.material3tim.R.string.custom_scale_value
+    CustomSliderKind.ForwardCardScale -> com.material3tim.R.string.custom_forward_card_size
     CustomSliderKind.EmojiHeight -> com.material3tim.R.string.custom_emoji_height
 }
 
 internal fun CustomSliderKind.isScale(): Boolean =
-    this == CustomSliderKind.SenderNameScale || this == CustomSliderKind.MessageTextScale
+    this == CustomSliderKind.SenderNameScale ||
+        this == CustomSliderKind.MessageTextScale ||
+        this == CustomSliderKind.ForwardCardScale
 
 internal fun CustomSliderKind.displayValue(custom: ChatCustomizationState): String {
     val v = value(custom)
@@ -67,6 +73,7 @@ internal fun CustomSliderKind.applyEditedValue(value: Float) {
         CustomSliderKind.BubbleCorner -> ChatCustomizationStore.setBubbleCornerDp(clamped)
         CustomSliderKind.SenderNameScale -> ChatCustomizationStore.setSenderNameScale(clamped)
         CustomSliderKind.MessageTextScale -> ChatCustomizationStore.setMessageTextScale(clamped)
+        CustomSliderKind.ForwardCardScale -> ChatCustomizationStore.setForwardCardScale(clamped)
         CustomSliderKind.EmojiHeight -> ChatCustomizationStore.setEmojiHeightDp(clamped)
     }
 }

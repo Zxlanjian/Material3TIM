@@ -72,6 +72,7 @@
     <string name="custom_role_badge_summary">管理员头衔绿色、群主头衔金色</string>
     <string name="custom_panel_blur">表情页/更多页背景渐进模糊</string>
     <string name="custom_panel_blur_summary">跟随「启用顶栏和底栏的模糊效果」开关，为表情与附件面板增加渐进模糊背景</string>
+    <string name="custom_forward_card_size">合并转发卡片大小</string>
     <string name="custom_emoji_height">自定义表情选择页高度</string>
     <string name="custom_emoji_height_summary">调整表情选择面板的展开高度（180–600dp）</string>
 

@@ -56,6 +56,8 @@ data class ChatCustomizationState(
     val messageTextStyleEnabled: Boolean = false,
     val messageTextBold: Boolean = false,
     val messageTextScale: Float = 1f,
+    /** 合并转发消息卡片大小缩放（0.7–1.4 倍，1 为默认）。 */
+    val forwardCardScale: Float = 1f,
     /** 管理员 / 群主头衔着色：管理员绿色、群主金色。 */
     val roleBadgeColored: Boolean = true,
     /** 同一发送者连续图片支持左右滑动查看上一张/下一张。 */
@@ -112,6 +114,7 @@ object ChatCustomizationStore {
     private const val KEY_MESSAGE_TEXT_STYLE_ENABLED = "chat_custom_message_text_style_enabled"
     private const val KEY_MESSAGE_TEXT_BOLD = "chat_custom_message_text_bold"
     private const val KEY_MESSAGE_TEXT_SCALE = "chat_custom_message_text_scale"
+    private const val KEY_FORWARD_CARD_SCALE = "chat_custom_forward_card_scale"
     private const val KEY_ROLE_BADGE_COLORED = "chat_custom_role_badge_colored"
     private const val KEY_MESSAGE_MENU_CUSTOM_ENABLED = "chat_custom_message_menu_enabled"
     private const val KEY_HIDDEN_MENU_ACTIONS = "chat_custom_hidden_menu_actions"
@@ -151,6 +154,7 @@ object ChatCustomizationStore {
             messageTextStyleEnabled = p.getBoolean(KEY_MESSAGE_TEXT_STYLE_ENABLED, false),
             messageTextBold = p.getBoolean(KEY_MESSAGE_TEXT_BOLD, false),
             messageTextScale = p.getFloat(KEY_MESSAGE_TEXT_SCALE, 1f).coerceIn(0.8f, 1.5f),
+            forwardCardScale = p.getFloat(KEY_FORWARD_CARD_SCALE, 1f).coerceIn(0.7f, 1.4f),
             roleBadgeColored = p.getBoolean(KEY_ROLE_BADGE_COLORED, true),
             imageGallerySwipe = p.getBoolean(KEY_IMAGE_GALLERY_SWIPE, true),
             pokeAvatarDoubleTap = p.getBoolean(KEY_POKE_AVATAR_DOUBLE_TAP, true),
@@ -218,6 +222,8 @@ object ChatCustomizationStore {
     fun setMessageTextBold(value: Boolean) = update { putBoolean(KEY_MESSAGE_TEXT_BOLD, value) }
     fun setMessageTextScale(value: Float) =
         update { putFloat(KEY_MESSAGE_TEXT_SCALE, value.coerceIn(0.8f, 1.5f)) }
+    fun setForwardCardScale(value: Float) =
+        update { putFloat(KEY_FORWARD_CARD_SCALE, value.coerceIn(0.7f, 1.4f)) }
     fun setRoleBadgeColored(value: Boolean) = update { putBoolean(KEY_ROLE_BADGE_COLORED, value) }
     fun setMessageMenuCustomEnabled(value: Boolean) =
         update { putBoolean(KEY_MESSAGE_MENU_CUSTOM_ENABLED, value) }

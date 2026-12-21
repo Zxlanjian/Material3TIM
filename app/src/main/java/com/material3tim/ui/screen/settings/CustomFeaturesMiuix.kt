@@ -389,6 +389,14 @@ fun CustomFeaturesMiuix(custom: ChatCustomizationState) {
                                 onEdit = { editingSlider = CustomSliderKind.MessageTextScale },
                             )
                         },
+                        CardItem("forwardCardScale") {
+                            MiuixSliderRow(
+                                kind = CustomSliderKind.ForwardCardScale,
+                                custom = custom,
+                                onCommit = ChatCustomizationStore::setForwardCardScale,
+                                onEdit = { editingSlider = CustomSliderKind.ForwardCardScale },
+                            )
+                        },
                         CardItem("emojiHeight") {
                             SwitchPreference(
                                 title = stringResource(R.string.custom_emoji_height),

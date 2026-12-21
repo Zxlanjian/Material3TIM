@@ -360,6 +360,15 @@ fun CustomFeaturesMaterial(custom: ChatCustomizationState) {
             )
             Spacer(Modifier.height(8.dp))
 
+            // 合并转发消息卡片大小
+            SliderCardMaterial(
+                kind = CustomSliderKind.ForwardCardScale,
+                custom = custom,
+                onCommit = ChatCustomizationStore::setForwardCardScale,
+                onEdit = { editingSlider = CustomSliderKind.ForwardCardScale },
+            )
+            Spacer(Modifier.height(8.dp))
+
             // 表情面板高度
             SegmentedColumn(
                 modifier = Modifier.padding(bottom = 8.dp),

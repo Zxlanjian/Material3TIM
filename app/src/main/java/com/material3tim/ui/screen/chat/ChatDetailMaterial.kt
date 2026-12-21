@@ -3370,35 +3370,43 @@ private fun ChatRecordBubbleMaterial(
     // 共用点击逻辑：读取当前页 parent/root、打日志并构造 Route（聊天页 parent/root=0）。
     val onRecordClick = onChatRecordBubbleClick(message) { route -> navigator.push(route) }
     val count = message.chatRecordCount.coerceAtLeast(message.chatRecordSummary.size)
+    // 卡片尺寸随「转发卡片大小」缩放：最大宽度、内边距、字号、间距与预览行数同步变化。
+    val metrics = rememberForwardCardMetrics()
+    val scale = metrics.scale
     Surface(
         shape = chatBubbleShapeFor(position, message.isMe),
         color = container,
         contentColor = content,
         modifier = Modifier
-            .widthIn(max = 252.dp)
+            .widthIn(max = metrics.maxWidthDp.dp)
             .clickable(onClick = onRecordClick),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Column(
+            modifier = Modifier.padding(
+                horizontal = metrics.horizontalPaddingDp.dp,
+                vertical = metrics.verticalPaddingDp.dp,
+            ),
+        ) {
             Text(
                 text = message.chatRecordTitle.ifBlank { stringResource(R.string.chat_record_title) },
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleSmall.scaledBy(scale),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            message.chatRecordSummary.take(4).forEach { line ->
-                Spacer(Modifier.height(2.dp))
+            message.chatRecordSummary.take(metrics.previewLines).forEach { line ->
+                Spacer(Modifier.height(metrics.lineSpacingDp.dp))
                 Text(
                     text = line,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.scaledBy(scale),
                     color = content.copy(alpha = 0.78f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(Modifier.height(7.dp))
+            Spacer(Modifier.height(metrics.footerSpacingDp.dp))
             Text(
                 text = stringResource(R.string.chat_record_view, count),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.scaledBy(scale),
                 color = content.copy(alpha = 0.6f),
                 maxLines = 1,
             )
