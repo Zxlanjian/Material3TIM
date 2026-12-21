@@ -225,6 +225,22 @@ fun CustomFeaturesMaterial(custom: ChatCustomizationState) {
                             onCheckedChange = ChatCustomizationStore::setAntiRecall,
                         )
                     },
+                    {
+                        SegmentedSwitchItem(
+                            title = stringResource(R.string.custom_show_online_in_group),
+                            summary = stringResource(R.string.custom_show_online_in_group_summary),
+                            checked = custom.showOnlineInGroup,
+                            onCheckedChange = ChatCustomizationStore::setShowOnlineInGroup,
+                        )
+                    },
+                    {
+                        SegmentedSwitchItem(
+                            title = stringResource(R.string.custom_message_list_pull_ime),
+                            summary = stringResource(R.string.custom_message_list_pull_ime_summary),
+                            checked = custom.messageListPullIme,
+                            onCheckedChange = ChatCustomizationStore::setMessageListPullIme,
+                        )
+                    },
                 ),
             )
 
