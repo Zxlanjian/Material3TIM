@@ -68,6 +68,10 @@ data class ChatCustomizationState(
     val recallReedit: Boolean = true,
     /** 防撤回消息：保留原消息，点击「已撤回」可回到原消息。 */
     val antiRecall: Boolean = true,
+    /** 群聊内（聊天顶栏/聊天信息/群成员资料）显示在线状态。 */
+    val showOnlineInGroup: Boolean = false,
+    /** 消息页（聊天记录列表）上滑可呼出输入法。 */
+    val messageListPullIme: Boolean = true,
     /** 自定义消息长按菜单内容：hiddenMenuActions 存被关闭的动作名。 */
     val messageMenuCustomEnabled: Boolean = false,
     val hiddenMenuActions: Set<String> = emptySet(),
@@ -103,6 +107,8 @@ object ChatCustomizationStore {
     private const val KEY_SHOW_POKE_GRAY_TEXT = "chat_custom_show_poke_gray_text"
     private const val KEY_RECALL_REEDIT = "chat_custom_recall_reedit"
     private const val KEY_ANTI_RECALL = "chat_custom_anti_recall"
+    private const val KEY_SHOW_ONLINE_IN_GROUP = "chat_custom_show_online_in_group"
+    private const val KEY_MESSAGE_LIST_PULL_IME = "chat_custom_message_list_pull_ime"
     private const val KEY_MESSAGE_TEXT_STYLE_ENABLED = "chat_custom_message_text_style_enabled"
     private const val KEY_MESSAGE_TEXT_BOLD = "chat_custom_message_text_bold"
     private const val KEY_MESSAGE_TEXT_SCALE = "chat_custom_message_text_scale"
@@ -151,6 +157,8 @@ object ChatCustomizationStore {
             showPokeGrayText = p.getBoolean(KEY_SHOW_POKE_GRAY_TEXT, true),
             recallReedit = p.getBoolean(KEY_RECALL_REEDIT, true),
             antiRecall = p.getBoolean(KEY_ANTI_RECALL, true),
+            showOnlineInGroup = p.getBoolean(KEY_SHOW_ONLINE_IN_GROUP, false),
+            messageListPullIme = p.getBoolean(KEY_MESSAGE_LIST_PULL_IME, true),
             messageMenuCustomEnabled = p.getBoolean(KEY_MESSAGE_MENU_CUSTOM_ENABLED, false),
             hiddenMenuActions = p.getStringSet(KEY_HIDDEN_MENU_ACTIONS, null)?.toSet() ?: emptySet(),
         )
@@ -201,6 +209,10 @@ object ChatCustomizationStore {
     fun setShowPokeGrayText(value: Boolean) = update { putBoolean(KEY_SHOW_POKE_GRAY_TEXT, value) }
     fun setRecallReedit(value: Boolean) = update { putBoolean(KEY_RECALL_REEDIT, value) }
     fun setAntiRecall(value: Boolean) = update { putBoolean(KEY_ANTI_RECALL, value) }
+    fun setShowOnlineInGroup(value: Boolean) =
+        update { putBoolean(KEY_SHOW_ONLINE_IN_GROUP, value) }
+    fun setMessageListPullIme(value: Boolean) =
+        update { putBoolean(KEY_MESSAGE_LIST_PULL_IME, value) }
     fun setMessageTextStyleEnabled(value: Boolean) =
         update { putBoolean(KEY_MESSAGE_TEXT_STYLE_ENABLED, value) }
     fun setMessageTextBold(value: Boolean) = update { putBoolean(KEY_MESSAGE_TEXT_BOLD, value) }
