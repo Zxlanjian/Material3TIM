@@ -92,9 +92,7 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.blur.Backdrop
-import top.yukonga.miuix.kmp.blur.ProgressiveBlur
 import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextField
@@ -438,11 +436,7 @@ internal fun ChatEmojiPanelMaterial(
     val panelShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     val panelHeight = chatEmojiPanelHeight(custom, imeHeight)
     val blurBackdrop = if (custom.panelProgressiveBlur) LocalChatComposerBackdrop.current else null
-    val panelColor = if (blurBackdrop != null) {
-        colorScheme.surfaceContainerLow.copy(alpha = 0.30f)
-    } else {
-        colorScheme.surfaceContainerLow
-    }
+    val blurColors = rememberChatComposerBlurColors(colorScheme.surfaceContainerLow)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -457,15 +451,15 @@ internal fun ChatEmojiPanelMaterial(
                         .clip(panelShape)
                         .then(
                             if (blurBackdrop != null) {
-                                Modifier.progressiveTextureBlur(
+                                Modifier.chatComposerProgressiveBlur(
                                     backdrop = blurBackdrop,
                                     shape = panelShape,
-                                    blurRadius = 25f,
-                                    gradient = ProgressiveBlur.Bottom,
+                                    colors = blurColors,
                                 )
-                            } else Modifier
+                            } else {
+                                Modifier.background(colorScheme.surfaceContainerLow)
+                            }
                         )
-                        .background(panelColor)
                 }
             ),
         shape = if (unifiedGlass) androidx.compose.ui.graphics.RectangleShape else panelShape,
@@ -1327,7 +1321,7 @@ internal fun ChatEmojiPanelMiuix(
     val panelShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     val panelHeight = chatEmojiPanelHeight(custom, imeHeight)
     val blurBackdrop = panelBackdrop
-    val panelColor = if (blurBackdrop != null) colorScheme.surface.copy(alpha = 0.28f) else colorScheme.surface
+    val blurColors = rememberChatComposerBlurColors(colorScheme.surface)
 
     Box(
         modifier = Modifier
@@ -1342,15 +1336,15 @@ internal fun ChatEmojiPanelMiuix(
                         .clip(panelShape)
                         .then(
                             if (blurBackdrop != null) {
-                                Modifier.progressiveTextureBlur(
+                                Modifier.chatComposerProgressiveBlur(
                                     backdrop = blurBackdrop,
                                     shape = panelShape,
-                                    blurRadius = 25f,
-                                    gradient = ProgressiveBlur.Bottom,
+                                    colors = blurColors,
                                 )
-                            } else Modifier
+                            } else {
+                                Modifier.background(colorScheme.surfaceContainerLow)
+                            }
                         )
-                        .background(panelColor)
                 }
             ),
     ) {
