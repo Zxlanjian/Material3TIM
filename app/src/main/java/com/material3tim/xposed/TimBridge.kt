@@ -1080,31 +1080,116 @@ internal object TimBridge {
         return "uin=o$currentUin; p_uin=o$currentUin; $cookie"
     }
 
+    /** 诊断用：只提取 cookie 键名（去重排序），绝不输出值。 */
+    private fun cookieKeyNames(cookie: String?): List<String> {
+        if (cookie.isNullOrBlank()) return emptyList()
+        return cookie.split(';')
+            .mapNotNull { part ->
+                val trimmed = part.trim()
+                if (trimmed.isEmpty() || !trimmed.contains('=')) return@mapNotNull null
+                trimmed.substringBefore('=').trim().takeIf { it.isNotEmpty() }
+            }
+            .distinct()
+            .sorted()
+    }
+
+    /** 频道 H5 登录态判定：只认 skey / p_skey / pskey（忽略大小写且值非空），不把任意 cookie 当登录态。 */
+    private fun channelCookieHasAuth(cookie: String?): Boolean {
+        if (cookie.isNullOrBlank()) return false
+        return Regex("(?:^|;)\\s*(?:skey|p_skey|pskey)=[^;\\s]+", RegexOption.IGNORE_CASE)
+            .containsMatchIn(cookie)
+    }
+
+    /** 拆分 cookie 键值对（跳过属性字段），用于合并缺失字段。 */
+    private fun cookieKeyValues(cookie: String?): List<Pair<String, String>> {
+        if (cookie.isNullOrBlank()) return emptyList()
+        val attrs = setOf("path", "domain", "expires", "max-age", "samesite", "secure", "httponly", "priority")
+        return cookie.split(';').mapNotNull { part ->
+            val trimmed = part.trim()
+            if (trimmed.isEmpty() || !trimmed.contains('=')) return@mapNotNull null
+            val key = trimmed.substringBefore('=').trim()
+            val value = trimmed.substringAfter('=').trim()
+            if (key.isEmpty() || value.isEmpty() || key.lowercase() in attrs) null else key to value
+        }
+    }
+
+    /**
+     * 用同账号的其他候选 cookie 补齐缺失字段（如 uid、ticket、pskey），不凭空生成值。
+     * 只从属于当前 uin 或无 uin 的候选合并，避免把旧账号 cookie 拼进当前账号。
+     */
+    private fun mergeMissingCookieFields(cookie: String, currentUin: String, others: List<String>): String {
+        val existing = cookieKeyValues(cookie).map { it.first.lowercase() }.toMutableSet()
+        val extra = StringBuilder()
+        for (other in others) {
+            if (other.isBlank() || other == cookie) continue
+            if (!channelCookieBelongsTo(other, currentUin)) continue
+            for ((key, value) in cookieKeyValues(other)) {
+                val lower = key.lowercase()
+                if (lower in existing) continue
+                existing.add(lower)
+                extra.append("; ").append(key).append('=').append(value)
+            }
+        }
+        return if (extra.isEmpty()) cookie else cookie + extra.toString()
+    }
+
     fun channelWebCookie(url: String): String? {
         if (!isHost) return null
         val cl = hostClassLoader() ?: return null
-        fun hasAuth(cookie: String?): Boolean =
-            !cookie.isNullOrBlank() &&
-                (cookie.contains("skey=") || cookie.contains("p_skey="))
+        fun hasAuth(cookie: String?): Boolean = channelCookieHasAuth(cookie)
         return try {
             // 切号后 ensureServices 会把 myUin/myUid 更新为新账号；resolveMannounceAuth 依赖它。
             runCatching { ensureServices() }
             val currentUin = currentChannelUin()
 
-            val direct = runCatching {
+            // 查询域：传入 url 优先，再补充有依据的频道/群相关域（与 resolveMannounceAuth 候选一致）。
+            val queryUrls = buildList {
+                if (url.isNotBlank()) add(url)
+                listOf(
+                    "https://pd.qq.com/",
+                    "https://qun.qq.com/",
+                    "https://web.qun.qq.com/",
+                ).forEach { candidate -> if (candidate !in this) add(candidate) }
+            }
+
+            val monsterCookies = runCatching {
                 val clz = Class.forName(
                     "com.tencent.mobileqq.webview.swift.component.SwiftBrowserCookieMonster",
                     false,
                     cl,
                 )
-                clz.getMethod("r", String::class.java).invoke(null, url) as? String
-            }.getOrNull()
-            val tbsCookie = runCatching {
+                val r = clz.getMethod("r", String::class.java)
+                queryUrls.mapNotNull { queryUrl ->
+                    val cookie = runCatching { r.invoke(null, queryUrl) as? String }.getOrNull()
+                    if (cookie.isNullOrBlank()) null else queryUrl to cookie
+                }
+            }.getOrDefault(emptyList())
+            val tbsCookies = runCatching {
                 val mgrClz = Class.forName("com.tencent.smtt.sdk.CookieManager", false, cl)
                 val mgr = mgrClz.getMethod("getInstance").invoke(null)
-                mgr.javaClass.getMethod("getCookie", String::class.java)
-                    .invoke(mgr, url) as? String
-            }.getOrNull()
+                val getCookie = mgr.javaClass.getMethod("getCookie", String::class.java)
+                queryUrls.mapNotNull { queryUrl ->
+                    val cookie = runCatching { getCookie.invoke(mgr, queryUrl) as? String }.getOrNull()
+                    if (cookie.isNullOrBlank()) null else queryUrl to cookie
+                }
+            }.getOrDefault(emptyList())
+
+            fun logCandidates(source: String, list: List<Pair<String, String>>) {
+                if (list.isEmpty()) {
+                    Log.i(TAG, "channelWeb: $source candidates=0")
+                    return
+                }
+                list.forEach { (srcUrl, cookie) ->
+                    Log.i(
+                        TAG,
+                        "channelWeb: $source url=$srcUrl len=${cookie.length} " +
+                            "auth=${hasAuth(cookie)} keys=${cookieKeyNames(cookie)}",
+                    )
+                }
+            }
+            logCandidates("direct", monsterCookies)
+            logCandidates("tbs", tbsCookies)
+
             val switched = channelForceFreshAuth ||
                 (currentUin.isNotBlank() && channelLastAuthUin.isNotBlank() && currentUin != channelLastAuthUin)
 
@@ -1115,35 +1200,44 @@ internal object TimBridge {
                 } else {
                     auth.filter { channelCookieBelongsTo(it, currentUin) }
                 }
-                // 频道 H5 取 p_skey 的优先级高于 skey；只有 skey 的候选作为次选。
-                return scoped.firstOrNull { it.contains("p_skey=") } ?: scoped.firstOrNull()
+                // 频道 H5 优先 p_skey / pskey，其次 skey。
+                return scoped.firstOrNull {
+                    Regex("(?:^|;)\\s*p_?skey=", RegexOption.IGNORE_CASE).containsMatchIn(it)
+                } ?: scoped.firstOrNull()
             }
 
-            fun accept(cookie: String, source: String): String {
+            fun accept(cookie: String, source: String, mergePool: List<String>): String {
+                val merged = mergeMissingCookieFields(cookie, currentUin, mergePool)
                 channelLastAuthUin = currentUin
                 channelForceFreshAuth = false
                 Log.i(
                     TAG,
-                    "channelWeb: $source len=${cookie.length} auth=${hasAuth(cookie)} " +
-                        "cookieUin=${channelCookieUin(cookie)?.takeLast(4)} cur=${currentUin.takeLast(4)}",
+                    "channelWeb: $source len=${merged.length} auth=${hasAuth(merged)} " +
+                        "keys=${cookieKeyNames(merged)} " +
+                        "cookieUin=${channelCookieUin(merged)?.takeLast(4)} cur=${currentUin.takeLast(4)}",
                 )
-                return channelCookieWithCurrentUin(cookie, currentUin)
+                return channelCookieWithCurrentUin(merged, currentUin)
+            }
+
+            val directTbsCookies = monsterCookies.map { it.second } + tbsCookies.map { it.second }
+            val authCandidatesLazy = lazy {
+                runCatching { resolveMannounceAuth() }
+                    .getOrDefault(emptyList())
+                    .map { it.first }
             }
 
             Log.i(
                 TAG,
                 "channelWeb: cookie(url=$url) cur=${currentUin.takeLast(4)} switched=$switched " +
-                    "direct=${direct?.length ?: 0}/${hasAuth(direct)} tbs=${tbsCookie?.length ?: 0}/${hasAuth(tbsCookie)}",
+                    "direct=${monsterCookies.size} tbs=${tbsCookies.size}",
             )
 
             // 切号后先走当前账号的 TicketManager/pskey 候选（必须 uin 与当前账号一致），
             // 避免 SwiftBrowserCookieMonster/TBS 返回旧账号 Cookie 导致频道仍是旧身份/未登录。
             if (switched && currentUin.isNotBlank()) {
-                val freshCandidates = runCatching { resolveMannounceAuth() }
-                    .getOrDefault(emptyList())
-                    .map { it.first }
+                val freshCandidates = authCandidatesLazy.value
                 val fresh = pickAuth(freshCandidates, onlyCurrentUin = true)
-                if (fresh != null) return accept(fresh, "fresh")
+                if (fresh != null) return accept(fresh, "fresh", directTbsCookies + freshCandidates)
                 Log.w(
                     TAG,
                     "channelWeb: fresh candidate not found (candidates=${freshCandidates.size}), " +
@@ -1151,29 +1245,24 @@ internal object TimBridge {
                 )
             }
 
-            if (direct != null && hasAuth(direct) && channelCookieBelongsTo(direct, currentUin)) {
-                return accept(direct, "direct")
-            }
-            if (tbsCookie != null && hasAuth(tbsCookie) && channelCookieBelongsTo(tbsCookie, currentUin)) {
-                return accept(tbsCookie, "tbs")
-            }
+            val directAuth = pickAuth(monsterCookies.map { it.second }, onlyCurrentUin = false)
+            if (directAuth != null) return accept(directAuth, "direct", directTbsCookies)
+            val tbsAuth = pickAuth(tbsCookies.map { it.second }, onlyCurrentUin = false)
+            if (tbsAuth != null) return accept(tbsAuth, "tbs", directTbsCookies)
 
             // 兜底：TBS / CookieMonster 都没有当前账号登录态时，从 TicketManager / pskey 组装。
-            val authCandidates = runCatching { resolveMannounceAuth() }
-                .getOrDefault(emptyList())
-                .map { it.first }
+            val authCandidates = authCandidatesLazy.value
             val authCookie = pickAuth(authCandidates, onlyCurrentUin = false)
             Log.i(
                 TAG,
                 "channelWeb: fallback authCandidates=${authCandidates.size} " +
                     "auth=${hasAuth(authCookie)}",
             )
-            if (authCookie != null) return accept(authCookie, "authCandidates")
+            if (authCookie != null) return accept(authCookie, "authCandidates", directTbsCookies + authCandidates)
 
             // 最后才接受非 skey 的原始 cookie（老版本可用场景）；必须属于当前账号。
-            val raw = direct?.takeIf { it.isNotBlank() && channelCookieBelongsTo(it, currentUin) }
-                ?: tbsCookie?.takeIf { it.isNotBlank() && channelCookieBelongsTo(it, currentUin) }
-            if (raw != null) return accept(raw, "raw")
+            val raw = directTbsCookies.firstOrNull { it.isNotBlank() && channelCookieBelongsTo(it, currentUin) }
+            if (raw != null) return accept(raw, "raw", directTbsCookies)
             null
         } catch (t: Throwable) {
             Log.w(TAG, "channelWeb: cookie failed ${t.javaClass.simpleName} ${t.message}")
@@ -14054,18 +14143,25 @@ internal object TimBridge {
                 "https://web.qun.qq.com/mannounce/index.html",
                 "https://qun.qq.com/",
                 "https://web.qun.qq.com/",
+                "https://pd.qq.com/",
             )) {
                 val cookie = runCatching { method.invoke(null, url) as? String }
                     .onFailure { Log.w(TAG, "cookie monster r() failed: ${it.message}") }
                     .getOrNull().orEmpty()
-                Log.i(TAG, "cookie monster r($url): len=${cookie.length} hasSkey=${cookie.contains("skey=")}")
-                if (cookie.contains("skey=") || cookie.contains("p_skey=")) {
-                    val skey = cookieValue(cookie, "skey") ?: cookieValue(cookie, "p_skey")
+                Log.i(
+                    TAG,
+                    "cookie monster r($url): len=${cookie.length} auth=${channelCookieHasAuth(cookie)} " +
+                        "keys=${cookieKeyNames(cookie)}",
+                )
+                if (channelCookieHasAuth(cookie)) {
+                    val skey = cookieValue(cookie, "skey")
+                        ?: cookieValue(cookie, "p_skey")
+                        ?: cookieValue(cookie, "pskey")
                     if (!skey.isNullOrBlank()) {
                         Log.i(
                             TAG,
                             "mannounce cookie via SwiftBrowserCookieMonster[$url] " +
-                                "len=${cookie.length} keys=${cookie.split(';').map { it.trim().substringBefore('=') }}",
+                                "len=${cookie.length} keys=${cookieKeyNames(cookie)}",
                         )
                         result.add(cookie to skey)
                         break

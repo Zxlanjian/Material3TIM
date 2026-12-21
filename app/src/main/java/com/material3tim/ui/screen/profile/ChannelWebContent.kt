@@ -68,6 +68,26 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+/** 频道 H5 登录态判定：只认 skey / p_skey / pskey（忽略大小写且值非空）。 */
+private fun channelCookieHasAuth(cookie: String?): Boolean {
+    if (cookie.isNullOrBlank()) return false
+    return Regex("(?:^|;)\\s*(?:skey|p_skey|pskey)=[^;\\s]+", RegexOption.IGNORE_CASE)
+        .containsMatchIn(cookie)
+}
+
+/** 诊断用：只输出 cookie 键名（去重排序），绝不打印值。 */
+private fun channelCookieKeyNames(cookie: String?): List<String> {
+    if (cookie.isNullOrBlank()) return emptyList()
+    return cookie.split(';')
+        .mapNotNull { part ->
+            val trimmed = part.trim()
+            if (trimmed.isEmpty() || !trimmed.contains('=')) return@mapNotNull null
+            trimmed.substringBefore('=').trim().takeIf { it.isNotEmpty() }
+        }
+        .distinct()
+        .sorted()
+}
+
 /** Cookie 属性字段，不能当成独立 cookie 名设置。 */
 private val cookieAttributeNames = setOf(
     "path", "domain", "expires", "max-age", "samesite", "secure", "httponly", "priority",
@@ -145,11 +165,11 @@ internal fun ChannelWebContent(
             runCatching { AppDataSources.messageSource?.channelWebCookie(CHANNELS_URL) }
                 .getOrNull()
         }
-        val hasAuth = !cookie.isNullOrBlank() &&
-            (cookie.contains("skey=") || cookie.contains("p_skey="))
+        val hasAuth = channelCookieHasAuth(cookie)
         android.util.Log.i(
             "Material3Tim",
-            "channelWeb: inject cookie len=${cookie?.length ?: 0} hasAuth=$hasAuth",
+            "channelWeb: inject cookie len=${cookie?.length ?: 0} hasAuth=$hasAuth " +
+                "keys=${channelCookieKeyNames(cookie)}",
         )
         if (!hasAuth) {
             // 没有登录态时不要让 H5 以未登录状态加载出「暂无新动态/登录状态已失效」；

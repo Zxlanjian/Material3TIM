@@ -1,5 +1,6 @@
 package com.material3tim.ui.screen.profile
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,17 +11,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.material3tim.R
+import com.material3tim.data.repository.LiveProfile
 import com.material3tim.data.source.AppDataSources
 import com.material3tim.ui.component.material.TopBarBackButton
 import com.material3tim.ui.component.material.expressiveTopAppBarColors
@@ -33,13 +38,27 @@ internal fun ChannelsMaterial(
     bottomPadding: Dp = 0.dp,
 ) {
     val controller = remember { ChannelWebController() }
+    // 订阅 StateFlow，换账号更新 LiveProfile 后顶栏账号名自动刷新。
+    val liveProfile by LiveProfile.flow.collectAsStateWithLifecycle()
+    val accountName = liveProfile?.name.orEmpty().trim()
     val onBackAction: () -> Unit = {
         if (controller.canGoBack) controller.goBack() else onBack?.invoke()
     }
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.profile_channels)) },
+                title = {
+                    Column {
+                        Text(stringResource(R.string.profile_channels))
+                        if (accountName.isNotEmpty()) {
+                            Text(
+                                text = stringResource(R.string.custom_channel_account, accountName),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                },
                 navigationIcon = {
                     if (onBack != null) TopBarBackButton(onClick = onBackAction)
                 },
