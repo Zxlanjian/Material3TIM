@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -11,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.material3tim.data.model.ChatMessage
 import com.material3tim.data.model.ChatMessageType
+import com.material3tim.data.repository.ChatCustomizationStore
 import com.material3tim.data.source.AppDataSources
 import com.material3tim.ui.LocalUiMode
 import com.material3tim.ui.UiMode
@@ -212,9 +214,12 @@ fun ChatRecordScreen(
     // 向子树提供当前页 msgId 与最外层 root：记录页内嵌的「聊天记录」卡片点开时作为 parent/root。
     // 顶层页 root = 自身 msgId；嵌套页沿用外层传入的 root。
     val providedRootMsgId = if (rootMsgId != 0L) rootMsgId else msgId
+    // 聊天记录页复用聊天气泡组件：注入自定义配置，让转发卡片大小等聊天页自定义在记录页内同样生效。
+    val chatCustomization by ChatCustomizationStore.state.collectAsState()
     CompositionLocalProvider(
         LocalChatRecordParentMsgId provides msgId,
         LocalChatRecordRootMsgId provides providedRootMsgId,
+        LocalChatCustomization provides chatCustomization,
     ) {
         when (LocalUiMode.current) {
             UiMode.Miuix -> ChatRecordMiuix(

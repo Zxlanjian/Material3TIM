@@ -11,8 +11,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
-import kotlin.math.roundToInt
 import com.material3tim.data.repository.ChatCustomizationState
+import kotlin.math.roundToInt
 
 /** 聊天页子树共享的自定义配置（由 ChatDetailScreen 顶层注入；默认值即未开启任何自定义）。 */
 internal val LocalChatCustomization = staticCompositionLocalOf { ChatCustomizationState() }
