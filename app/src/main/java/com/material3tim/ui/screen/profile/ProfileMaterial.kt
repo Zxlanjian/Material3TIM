@@ -215,7 +215,7 @@ private fun ProfileHeaderMaterial(
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = profile.signature.ifBlank { stringResource(R.string.profile_signature) },
+                    text = profile.signature.ifBlank { stringResource(R.string.contact_not_set) },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

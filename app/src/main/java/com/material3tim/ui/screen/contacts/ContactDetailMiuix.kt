@@ -95,6 +95,7 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 internal fun ContactDetailMiuix(
     detail: ContactDetail,
     dataLineKind: Int = 0,
+    showOnlineInGroup: Boolean = false,
     onBack: () -> Unit,
     onSendMessage: () -> Unit,
     isFriend: Boolean = true,
@@ -214,6 +215,9 @@ internal fun ContactDetailMiuix(
                         dataLineKind = dataLineKind,
                         loading = isProfileLoading,
                         loadFailed = isProfileLoadFailed,
+                        showOnlineInGroup = showOnlineInGroup,
+                        isSelfProfile = isSelfProfile,
+                        isGroupMemberProfile = isGroupMemberProfile,
                         modifier = Modifier.padding(top = 12.dp),
                     )
                 }
@@ -459,9 +463,15 @@ private fun ContactDetailHeaderMiuix(
     dataLineKind: Int = 0,
     loading: Boolean = false,
     loadFailed: Boolean = false,
+    showOnlineInGroup: Boolean = false,
+    isSelfProfile: Boolean = false,
+    isGroupMemberProfile: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val contact = detail.contact
+    // 群聊内默认不显示在线状态；自己与好友资料页不受该开关限制。
+    val showOnline = contact.isOnline && !isSelfProfile &&
+        (!isGroupMemberProfile || showOnlineInGroup)
     val loadingText = stringResource(R.string.user_profile_loading)
     val failedText = stringResource(R.string.user_profile_load_failed)
     Card(
@@ -490,7 +500,7 @@ private fun ContactDetailHeaderMiuix(
                         name = contact.name,
                         seed = contact.avatarSeed,
                         size = 96.dp,
-                        isOnline = contact.isOnline,
+                        isOnline = showOnline,
                         avatarPath = contact.avatarPath,
                     )
                 }
@@ -520,7 +530,7 @@ private fun ContactDetailHeaderMiuix(
                 color = colorScheme.onSurfaceVariantSummary,
                 maxLines = 1,
             )
-            if (!loading && contact.isOnline) {
+            if (!loading && showOnline) {
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = stringResource(R.string.contact_online),
@@ -534,7 +544,7 @@ private fun ContactDetailHeaderMiuix(
                     dataLineKind != 0 -> DataLine.DESCRIPTION
                     loading -> loadingText
                     loadFailed && contact.signature.isBlank() -> failedText
-                    else -> contact.signature.ifBlank { stringResource(R.string.contact_signature_empty) }
+                    else -> contact.signature.ifBlank { stringResource(R.string.contact_not_set) }
                 },
                 fontSize = 13.sp,
                 color = colorScheme.onSurfaceVariantSummary,
@@ -618,9 +628,8 @@ private fun ContactInfoCardMiuix(
         )
         BasicComponent(
             title = stringResource(R.string.contact_group),
-            summary = infoValue(
-                detail.tags.firstOrNull() ?: stringResource(R.string.contact_group_default),
-            ),
+            // 标签为空时走 infoValue，显示「未设置」而不是伪造的默认分组名。
+            summary = infoValue(detail.tags.firstOrNull().orEmpty()),
         )
     }
 }

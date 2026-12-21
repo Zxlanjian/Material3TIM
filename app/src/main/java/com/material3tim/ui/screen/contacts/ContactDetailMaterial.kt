@@ -97,6 +97,7 @@ import kotlinx.coroutines.withContext
 internal fun ContactDetailMaterial(
     detail: ContactDetail,
     dataLineKind: Int = 0,
+    showOnlineInGroup: Boolean = false,
     onBack: () -> Unit,
     onSendMessage: () -> Unit,
     isFriend: Boolean = true,
@@ -197,6 +198,9 @@ internal fun ContactDetailMaterial(
                     dataLineKind = dataLineKind,
                     loading = isProfileLoading,
                     loadFailed = isProfileLoadFailed,
+                    showOnlineInGroup = showOnlineInGroup,
+                    isSelfProfile = isSelfProfile,
+                    isGroupMemberProfile = isGroupMemberProfile,
                 )
             }
             if (isProfileLoadFailed) {
@@ -291,10 +295,8 @@ internal fun ContactDetailMaterial(
                             ContactInfoRowMaterial(
                                 icon = Icons.Filled.Groups,
                                 label = stringResource(R.string.contact_group),
-                                value = infoValue(
-                                    detail.tags.firstOrNull()
-                                        ?: stringResource(R.string.contact_group_default),
-                                ),
+                                // 标签为空时走 infoValue，显示「未设置」而不是伪造的默认分组名。
+                                value = infoValue(detail.tags.firstOrNull().orEmpty()),
                             )
                         },
                     )
@@ -502,8 +504,14 @@ private fun ContactDetailHeaderMaterial(
     dataLineKind: Int = 0,
     loading: Boolean = false,
     loadFailed: Boolean = false,
+    showOnlineInGroup: Boolean = false,
+    isSelfProfile: Boolean = false,
+    isGroupMemberProfile: Boolean = false,
 ) {
     val contact = detail.contact
+    // 群聊内默认不显示在线状态；自己与好友资料页不受该开关限制。
+    val showOnline = contact.isOnline && !isSelfProfile &&
+        (!isGroupMemberProfile || showOnlineInGroup)
     val loadingText = stringResource(R.string.user_profile_loading)
     val failedText = stringResource(R.string.user_profile_load_failed)
     TonalCard(modifier = Modifier.fillMaxWidth()) {
@@ -531,7 +539,7 @@ private fun ContactDetailHeaderMaterial(
                         name = contact.name,
                         seed = contact.avatarSeed,
                         size = 96.dp,
-                        isOnline = contact.isOnline,
+                        isOnline = showOnline,
                         avatarPath = contact.avatarPath,
                     )
                 }
@@ -560,7 +568,7 @@ private fun ContactDetailHeaderMaterial(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (!loading && contact.isOnline) {
+            if (!loading && showOnline) {
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = stringResource(R.string.contact_online),
@@ -574,7 +582,7 @@ private fun ContactDetailHeaderMaterial(
                     dataLineKind != 0 -> DataLine.DESCRIPTION
                     loading -> loadingText
                     loadFailed && contact.signature.isBlank() -> failedText
-                    else -> contact.signature.ifBlank { stringResource(R.string.contact_signature_empty) }
+                    else -> contact.signature.ifBlank { stringResource(R.string.contact_not_set) }
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

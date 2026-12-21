@@ -12,6 +12,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,6 +28,7 @@ import com.material3tim.data.model.ContactItem
 import com.material3tim.data.model.GroupMemberRole as ModelGroupMemberRole
 import com.material3tim.data.model.DataLine
 import com.material3tim.data.model.UserProfile
+import com.material3tim.data.repository.ChatCustomizationStore
 import com.material3tim.data.repository.ChatRepository
 import com.material3tim.data.repository.LiveProfile
 import com.material3tim.data.source.AppDataSources
@@ -60,6 +62,9 @@ fun ContactDetailScreen(
 ) {
     val navigator = LocalNavigator.current
     val liveSource = AppDataSources.contactSource
+    // 群聊内是否显示在线状态（聊天顶栏 \/ 聊天信息 \/ 群成员资料共用同一开关）。
+    val chatCustom by ChatCustomizationStore.state.collectAsState()
+    val showOnlineInGroup = chatCustom.showOnlineInGroup
     // DataLine 设备会话（我的手机/电脑/平板）没有真实 QQ 资料：直接合成设备资料页。
     val dataLineKind = remember(uid) { DataLine.kindOf(uid) }
     val isChatProfile = chatId.isNotBlank() && (uid.isNotBlank() || uin.isNotBlank())
@@ -189,12 +194,15 @@ fun ContactDetailScreen(
         ContactDetail(
             contact = loaded.contact,
             timId = loaded.timId.ifBlank { loaded.contact.id },
-            remark = "",
-            phone = "",
-            email = "",
-            region = "",
-            tags = emptyList(),
+            remark = loaded.remark,
+            phone = loaded.phone,
+            email = loaded.email,
+            region = loaded.region,
+            tags = loaded.tags,
             chatId = loaded.chatId.ifBlank { chatId },
+            gender = loaded.gender,
+            age = loaded.age,
+            qid = loaded.qid,
         )
     }
     val pageDetail: ContactDetail? = when {
@@ -267,6 +275,7 @@ fun ContactDetailScreen(
         UiMode.Material -> ContactDetailMaterial(
             detail = pageDetail,
             dataLineKind = dataLineKind,
+            showOnlineInGroup = showOnlineInGroup,
             onBack = { navigator.pop() },
             onSendMessage = onSendMessage,
             isFriend = isFriend,
@@ -290,6 +299,7 @@ fun ContactDetailScreen(
         UiMode.Miuix -> ContactDetailMiuix(
             detail = pageDetail,
             dataLineKind = dataLineKind,
+            showOnlineInGroup = showOnlineInGroup,
             onBack = { navigator.pop() },
             onSendMessage = onSendMessage,
             isFriend = isFriend,
