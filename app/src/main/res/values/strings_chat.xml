@@ -32,6 +32,9 @@
     <string name="contacts_search_empty">没有找到相关联系人</string>
     <string name="contacts_vip">VIP</string>
     <string name="contacts_add_friend">添加朋友</string>
+    <string name="contacts_pin_special">置顶特别关心</string>
+    <string name="contacts_unpin_special">取消置顶</string>
+    <string name="contacts_special_care">特别关心</string>
 
     <!-- ========== 加好友/群搜索页 ========== -->
     <string name="add_friend_search_hint">QQ号 / 手机号 / 群号</string>
