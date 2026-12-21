@@ -1,16 +1,12 @@
 package com.material3tim.ui.screen.contacts
 
+import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.runtime.CompositionLocalProvider
-import com.material3tim.ui.component.miuix.glass.LocalPageBackdrop
-import com.material3tim.ui.component.miuix.glass.rememberPageBackdrop
-import com.material3tim.ui.component.miuix.hyper.CardItem
-import com.material3tim.ui.component.miuix.hyper.HyperTopAppBar
-import com.material3tim.ui.component.miuix.hyper.HyperTopBarIconButton
-import com.material3tim.ui.component.miuix.hyper.groupedCardItems
-
-import android.widget.Toast
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,13 +33,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
@@ -53,6 +52,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -64,31 +64,55 @@ import com.material3tim.ui.component.SearchStatus
 import com.material3tim.ui.component.miuix.SearchBarFake
 import com.material3tim.ui.component.miuix.SearchBox
 import com.material3tim.ui.component.miuix.SearchPager
+import com.material3tim.ui.component.miuix.glass.LocalPageBackdrop
+import com.material3tim.ui.component.miuix.glass.rememberPageBackdrop
+import com.material3tim.ui.component.miuix.hyper.CardItem
+import com.material3tim.ui.component.miuix.hyper.HyperTopAppBar
+import com.material3tim.ui.component.miuix.hyper.HyperTopBarDropdownMenu
+import com.material3tim.ui.component.miuix.hyper.HyperTopBarIconButton
+import com.material3tim.ui.component.miuix.hyper.HyperTopBarMenuEntry
+import com.material3tim.ui.component.miuix.hyper.groupedCardItems
 import com.material3tim.ui.component.statustag.StatusTag
 import com.material3tim.ui.navigation3.LocalNavigator
 import com.material3tim.ui.navigation3.Route
 import com.material3tim.ui.theme.LocalEnableBlur
+import com.material3tim.ui.theme.LocalTopAppBarStyle
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.DropdownEntry
+import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.AddCircle
 import top.yukonga.miuix.kmp.icon.symbol.Community
 import top.yukonga.miuix.kmp.icon.symbol.Contacts
+import top.yukonga.miuix.kmp.icon.symbol.Favorites as MiuixFavorites
 import top.yukonga.miuix.kmp.icon.symbol.Pin
 import top.yukonga.miuix.kmp.icon.symbol.Promotions
-import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
+import top.yukonga.miuix.kmp.icon.symbol.Scan
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.menu.OverlayIconDropdownMenu
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 private data class ContactQuickEntryMiuix(
     val titleRes: Int,
+    val icon: ImageVector,
+    val route: Route,
+)
+
+/** 联系人页右上角加号菜单（与消息页加号一致）：创建群聊 / 加好友群 / 扫一扫。 */
+private data class ContactsPlusEntryMiuix(
+    val labelRes: Int,
     val icon: ImageVector,
     val route: Route,
 )
@@ -102,21 +126,25 @@ private fun rememberMiuixQuickEntries(): List<ContactQuickEntryMiuix> = listOf(
 )
 
 /**
- * 联系人页 Miuix 实现：快捷入口卡片 + 字母分组 + Card 联系人行，
+ * 联系人页 Miuix 实现：快捷入口卡片 + 置顶特别关心 + 字母分组 + Card 联系人行 + 右侧字母索引条，
  * 与 KernelSU 超级用户列表的 Miuix 形式保持一致。
  */
 @Composable
 fun ContactsPagerMiuix(
     allContacts: List<ContactItem>,
+    pinned: List<ContactItem>,
     groups: List<Pair<Char, List<ContactItem>>>,
     searchStatus: SearchStatus,
     onSearchStatusChange: (SearchStatus) -> Unit,
+    onTogglePin: (ContactItem) -> Unit,
     bottomInnerPadding: Dp,
 ) {
     val enableBlur = LocalEnableBlur.current
     val density = LocalDensity.current
     val context = LocalContext.current
     val navigator = LocalNavigator.current
+    val scope = rememberCoroutineScope()
+    val pinnedIds = remember(pinned) { pinned.map { it.id }.toSet() }
 
     val scrollBehavior = MiuixScrollBehavior()
     // 首页顶栏固定收起：搜索栏顶部 padding 固定为收起态值，不再随滑动变化。
@@ -125,11 +153,89 @@ fun ContactsPagerMiuix(
     // Phase 2b：页面级 Glass 采样 backdrop；关闭模糊/无 runtime shader 时 null → 纯色回退。
     val backdrop = rememberPageBackdrop(enableBlur)
     val lazyListState = rememberLazyListState()
-    val onFeatureComingSoon: () -> Unit = {
-        Toast.makeText(context, R.string.feature_coming_soon, Toast.LENGTH_SHORT).show()
+
+    // 右上角加号菜单：Glass 风格走 morph 菜单，Original 风格走普通 miuix 下拉菜单。
+    var plusMenuExpanded by remember { mutableStateOf(false) }
+    val plusMenuAnchor = rememberGlassPopupAnchor()
+    val plusMenuGlassMode = LocalTopAppBarStyle.current == 1 &&
+        backdrop != null && isRuntimeShaderSupported()
+    val plusEntries = listOf(
+        ContactsPlusEntryMiuix(
+            R.string.home_plus_create_group,
+            MiuixIcons.Symbol.Community.toImageVector(),
+            Route.CreateGroup,
+        ),
+        ContactsPlusEntryMiuix(
+            R.string.home_plus_add_friend,
+            MiuixIcons.Symbol.AddCircle.toImageVector(),
+            Route.AddFriend,
+        ),
+        ContactsPlusEntryMiuix(
+            R.string.home_plus_scan,
+            MiuixIcons.Symbol.Scan.toImageVector(),
+            Route.ScanQr,
+        ),
+    )
+    val plusMenuEntries = plusEntries.map { entry ->
+        HyperTopBarMenuEntry(
+            label = stringResource(entry.labelRes),
+            icon = entry.icon,
+            onClick = { navigator.push(entry.route) },
+        )
+    }
+
+    // 列表槽位与 LazyColumn 实际 item 顺序一一对应，用于索引条定位与当前字母高亮。
+    val slots = remember(pinned, groups) {
+        buildList {
+            add("special_header")
+            add("special_card_0")
+            add("special_card_1")
+            add("quick_entries")
+            if (pinned.isNotEmpty()) {
+                add("pinned_header")
+                pinned.forEach { add("pin:${it.id}") }
+            }
+            groups.forEach { (letter, contacts) ->
+                add("letter_$letter")
+                contacts.forEach { add("contact:${it.id}") }
+            }
+            add("bottom_spacer")
+        }
+    }
+    val letterSlots = remember(slots) {
+        slots.mapIndexedNotNull { index, key ->
+            when {
+                key == "pinned_header" -> index to null
+                key.startsWith("letter_") -> index to key.removePrefix("letter_").first()
+                else -> null
+            }
+        }
+    }
+    val activeEntry by remember(lazyListState, letterSlots) {
+        derivedStateOf {
+            val first = lazyListState.firstVisibleItemIndex
+            letterSlots.lastOrNull { it.first <= first }?.second
+        }
+    }
+    val onSelectIndex: (Char?) -> Unit = { entry ->
+        val target = if (entry == null) {
+            slots.indexOf("pinned_header").takeIf { it >= 0 } ?: 0
+        } else {
+            slots.indexOf("letter_$entry").takeIf { it >= 0 } ?: 0
+        }
+        scope.launch { lazyListState.animateScrollToItem(target) }
+    }
+    val showPinToast: (ContactItem) -> Unit = { contact ->
+        val willPin = contact.id !in pinnedIds
+        onTogglePin(contact)
+        val msg = context.getString(
+            if (willPin) R.string.contacts_pin_special else R.string.contacts_unpin_special,
+        )
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }
 
     CompositionLocalProvider(LocalPageBackdrop provides backdrop) {
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
             HyperTopAppBar(
@@ -138,12 +244,43 @@ fun ContactsPagerMiuix(
                 expandable = false,
                 backdrop = backdrop,
                 actions = {
-                    // 圆形 Glass 按钮（玻璃模式）/ 普通 IconButton（纯色回退）。
-                    HyperTopBarIconButton(
-                        onClick = onFeatureComingSoon,
-                        contentDescription = stringResource(R.string.contacts_add_friend),
-                        icon = MiuixIcons.Symbol.AddCircle.toImageVector(),
-                    )
+                    if (plusMenuGlassMode) {
+                        HyperTopBarIconButton(
+                            onClick = { plusMenuExpanded = true },
+                            contentDescription = stringResource(R.string.contacts_add_friend),
+                            icon = MiuixIcons.Symbol.Add.toImageVector(),
+                            anchor = plusMenuAnchor,
+                        )
+                    } else {
+                        OverlayIconDropdownMenu(
+                            entries = listOf(
+                                DropdownEntry(
+                                    items = plusEntries.map { entry ->
+                                        DropdownItem(
+                                            text = stringResource(entry.labelRes),
+                                            icon = {
+                                                { modifier ->
+                                                    Icon(
+                                                        imageVector = entry.icon,
+                                                        contentDescription = null,
+                                                        tint = colorScheme.onSurface,
+                                                        modifier = modifier.size(22.dp),
+                                                    )
+                                                }
+                                            },
+                                            onClick = { navigator.push(entry.route) },
+                                        )
+                                    },
+                                ),
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = MiuixIcons.Symbol.Add.toImageVector(),
+                                contentDescription = stringResource(R.string.contacts_add_friend),
+                                tint = colorScheme.onSurface,
+                            )
+                        }
+                    }
                 },
                 bottomContent = {
                             Box(
@@ -180,7 +317,7 @@ fun ContactsPagerMiuix(
             )
         },
         popupHost = {
-            val searchResults = filterContacts(allContacts, searchStatus.searchText)
+            val searchResults = filterContacts(pinned + allContacts.filterNot { it.id in pinnedIds }, searchStatus.searchText)
             searchStatus.SearchPager(
                 onSearchStatusChange = onSearchStatusChange,
                 defaultResult = {},
@@ -213,6 +350,7 @@ fun ContactsPagerMiuix(
                     items(searchResults, key = { it.id }, contentType = { "contact" }) { contact ->
                         ContactCardMiuix(
                             contact = contact,
+                            pinned = contact.id in pinnedIds,
                             onClick = {
                                 onSearchStatusChange(
                                     searchStatus.copy(
@@ -222,6 +360,7 @@ fun ContactsPagerMiuix(
                                 )
                                 navigator.push(Route.ContactDetail(contact.id))
                             },
+                            onLongClick = { showPinToast(contact) },
                         )
                     }
                     item {
@@ -306,6 +445,32 @@ fun ContactsPagerMiuix(
                     item(key = "quick_entries") {
                         ContactsQuickEntriesMiuix(onClick = { route -> navigator.push(route) })
                     }
+                    if (pinned.isNotEmpty()) {
+                        item(key = "pinned_header") {
+                            Text(
+                                text = stringResource(R.string.contacts_special_care),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.padding(start = 20.dp, top = 10.dp, bottom = 6.dp),
+                            )
+                        }
+                        groupedCardItems(
+                            keyPrefix = "contacts_pinned",
+                            outerTopPadding = 0.dp,
+                            outerBottomPadding = 6.dp,
+                            items = pinned.map { contact ->
+                                CardItem(contact.id) {
+                                    ContactRowItemMiuix(
+                                        contact = contact,
+                                        pinned = true,
+                                        onClick = { navigator.push(Route.ContactDetail(contact.id)) },
+                                        onLongClick = { showPinToast(contact) },
+                                    )
+                                }
+                            },
+                        )
+                    }
                     groups.forEach { (letter, contacts) ->
                         item(key = "letter_$letter") {
                             ContactsLetterHeaderMiuix(letter)
@@ -319,7 +484,9 @@ fun ContactsPagerMiuix(
                                 CardItem(contact.id) {
                                     ContactRowItemMiuix(
                                         contact = contact,
+                                        pinned = contact.id in pinnedIds,
                                         onClick = { navigator.push(Route.ContactDetail(contact.id)) },
+                                        onLongClick = { showPinToast(contact) },
                                     )
                                 }
                             },
@@ -329,7 +496,44 @@ fun ContactsPagerMiuix(
                         Spacer(Modifier.height(bottomInnerPadding + 6.dp))
                     }
                 }
+                ContactsIndexBar(
+                    letters = groups.map { it.first },
+                    active = activeEntry,
+                    activeColor = colorScheme.primary,
+                    inactiveColor = colorScheme.onSurfaceVariantSummary,
+                    textStyle = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 2.dp),
+                    heartIcon = { color ->
+                        Icon(
+                            imageVector = MiuixIcons.Symbol.MiuixFavorites.toImageVector(),
+                            contentDescription = stringResource(R.string.contacts_special_care),
+                            tint = color,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    },
+                    onSelect = onSelectIndex,
+                )
             }
+        }
+    }
+        // 加号菜单（仅 Glass 风格）：从加号按钮形状 morph 展开。
+        if (plusMenuGlassMode) {
+            HyperTopBarDropdownMenu(
+                show = plusMenuExpanded,
+                onDismissRequest = { plusMenuExpanded = false },
+                anchor = plusMenuAnchor,
+                entries = plusMenuEntries,
+                anchorContent = {
+                    Icon(
+                        imageVector = MiuixIcons.Symbol.Add.toImageVector(),
+                        contentDescription = null,
+                        modifier = Modifier.size(28.dp),
+                    )
+                },
+                backdrop = backdrop,
+            )
         }
     }
     }
@@ -387,9 +591,9 @@ internal fun ContactsLetterHeaderMiuix(letter: Char) {
     )
 }
 
-/** 单条联系人卡片：48dp 头像 + 昵称 + 签名 + VIP 标签。 */
+/** 单条联系人卡片：48dp 头像 + 昵称 + 签名 + 特别关心/VIP 标签。 */
 @Composable
-private fun ContactRowContentMiuix(contact: ContactItem, modifier: Modifier = Modifier) {
+private fun ContactRowContentMiuix(contact: ContactItem, pinned: Boolean, modifier: Modifier = Modifier) {
         Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
             ChatAvatar(
                 name = contact.name,
@@ -419,6 +623,16 @@ private fun ContactRowContentMiuix(contact: ContactItem, modifier: Modifier = Mo
                     )
                 }
             }
+            if (pinned) {
+                Icon(
+                    imageVector = MiuixIcons.Symbol.MiuixFavorites.toImageVector(),
+                    contentDescription = stringResource(R.string.contacts_special_care),
+                    tint = colorScheme.primary,
+                    modifier = Modifier
+                        .padding(end = if (contact.isVip) 6.dp else 0.dp)
+                        .size(16.dp),
+                )
+            }
             if (contact.isVip) {
                 StatusTag(
                     label = stringResource(R.string.contacts_vip),
@@ -429,19 +643,31 @@ private fun ContactRowContentMiuix(contact: ContactItem, modifier: Modifier = Mo
         }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ContactRowItemMiuix(contact: ContactItem, onClick: () -> Unit) {
+private fun ContactRowItemMiuix(
+    contact: ContactItem,
+    pinned: Boolean,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+) {
     ContactRowContentMiuix(
         contact = contact,
+        pinned = pinned,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 10.dp, vertical = 8.dp),
     )
 }
 
 @Composable
-private fun ContactCardMiuix(contact: ContactItem, onClick: () -> Unit) {
+private fun ContactCardMiuix(
+    contact: ContactItem,
+    pinned: Boolean,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+) {
     Card(
         modifier = Modifier
             .padding(horizontal = 12.dp)
@@ -450,6 +676,29 @@ private fun ContactCardMiuix(contact: ContactItem, onClick: () -> Unit) {
         showIndication = true,
         insideMargin = PaddingValues(start = 10.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
     ) {
-        ContactRowContentMiuix(contact)
+        // 搜索页卡片复用同一行内容；Card 自身已有 onClick，这里只叠加长按检测（不吞点击）。
+        Box(
+            modifier = Modifier.pointerInput(contact.id) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val longPressed = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                        var released = false
+                        while (!released) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null || !change.pressed ||
+                                (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                            ) {
+                                released = true
+                            }
+                        }
+                        true
+                    } == null
+                    if (longPressed) onLongClick?.invoke()
+                }
+            },
+        ) {
+            ContactRowContentMiuix(contact = contact, pinned = pinned)
+        }
     }
 }
