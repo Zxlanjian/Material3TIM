@@ -318,6 +318,16 @@ data class UserProfile(
     val groupCode: String = "",
     val myRole: GroupMemberRole? = null,
     val targetMember: ChatMember? = null,
+    /** 真实资料字段（内核 ProfileService 可取得的；取不到为空，UI 显示「未设置」）。 */
+    val remark: String = "",
+    val phone: String = "",
+    val email: String = "",
+    val region: String = "",
+    /** 性别：0=未知，1=男，2=女。 */
+    val gender: Int = 0,
+    val age: Int = 0,
+    val qid: String = "",
+    val tags: List<String> = emptyList(),
 )
 
 /** 消息发送状态（仅自己的消息有意义；bridge 从 MsgRecord.sendStatus 映射）。 */
@@ -364,4 +374,8 @@ data class ContactDetail(
     val region: String = "",
     val tags: List<String> = emptyList(),
     val chatId: String,
+    /** 性别：0=未知，1=男，2=女；[age] 0 表示未知；[qid] 为空表示未设置。 */
+    val gender: Int = 0,
+    val age: Int = 0,
+    val qid: String = "",
 )
