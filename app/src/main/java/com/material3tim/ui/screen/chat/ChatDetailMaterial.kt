@@ -1138,6 +1138,7 @@ private fun ChatTopBarMaterial(
     onOpenInfo: () -> Unit,
     comingSoon: () -> Unit,
 ) {
+    val chatCustom = LocalChatCustomization.current
     if (selectionMode) {
         TopAppBar(
             title = { Text("已选 $selectedCount 条") },

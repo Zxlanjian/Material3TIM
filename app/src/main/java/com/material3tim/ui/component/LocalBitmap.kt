@@ -1,6 +1,7 @@
 package com.material3tim.ui.component
 
 import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -127,7 +128,9 @@ private fun decodeFileTopCrop(path: String, maxWidth: Int, cropAspect: Float): I
         inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
     }
     val regionBitmap = runCatching {
-        val decoder = java.io.FileInputStream(path).use { BitmapRegionDecoder.newInstance(it, false) }
+        val decoder = java.io.FileInputStream(path).use {
+            BitmapRegionDecoder.newInstance(it, false)
+        } ?: return@runCatching null
         try {
             decoder.decodeRegion(android.graphics.Rect(0, 0, srcW, cropH), options)
         } finally {

@@ -1027,7 +1027,9 @@ private fun decodeLongImageChunk(
         inSampleSize = sample
         inPreferredConfig = Bitmap.Config.ARGB_8888
     }
-    val decoder = java.io.FileInputStream(path).use { BitmapRegionDecoder.newInstance(it, false) }
+    val decoder = java.io.FileInputStream(path).use {
+        BitmapRegionDecoder.newInstance(it, false)
+    } ?: return@runCatching null
     try {
         decoder.decodeRegion(Rect(0, top, srcWidth, bottom), options)
     } finally {

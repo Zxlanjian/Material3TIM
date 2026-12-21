@@ -325,6 +325,7 @@ internal fun ChatInfoMiuix(
                         } else {
                             null
                         },
+                        showOnlineInGroup = showOnlineInGroup,
                     )
                 }
                 item(key = "profile") {
@@ -618,6 +619,7 @@ private fun ChatInfoHeaderMiuix(
     memberCount: Int,
     onNameClick: (() -> Unit)? = null,
     onAvatarClick: (() -> Unit)? = null,
+    showOnlineInGroup: Boolean = false,
 ) {
     val chat = data.chat
     Card(
