@@ -1723,30 +1723,20 @@ private fun ChatBubbleMaterial(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val isMe = message.isMe
-    val custom = LocalChatCustomization.current
-    val customColor = if (custom.bubbleColorEnabled) {
-        if (isMe) custom.myBubbleColor else custom.otherBubbleColor
-    } else 0
-    val container = if (customColor != 0) {
-        Color(customColor)
-    } else if (isMe) {
-        colorScheme.primary
-    } else {
-        colorScheme.surfaceContainerHighest
-    }
-    val content = if (customColor != 0) {
-        bubbleContentColorFor(Color(customColor))
-    } else if (isMe) {
-        colorScheme.onPrimary
-    } else {
-        colorScheme.onSurface
-    }
+    val bubbleColors = rememberBubbleColors(
+        isMe = isMe,
+        defaultContainer = if (isMe) colorScheme.primary else colorScheme.surfaceContainerHighest,
+        defaultContent = if (isMe) colorScheme.onPrimary else colorScheme.onSurface,
+    )
+    val container = bubbleColors.container
+    val content = bubbleColors.content
+    val isCustomBubbleColor = bubbleColors.isCustom
     if (message.parts.isNotEmpty()) {
         // 多元素消息（文本+表情+图片混排）：按 parts 顺序渲染，避免只显示第一个元素丢图。
-        MultiPartBubbleMaterial(message, container, content, position)
+        MultiPartBubbleMaterial(message, container, content, position, isCustomBubbleColor)
     } else when (message.type) {
         ChatMessageType.TEXT -> TextBubbleMaterial(message, container, content, position)
-        ChatMessageType.IMAGE -> ImageBubbleMaterial(message, position)
+        ChatMessageType.IMAGE -> ImageBubbleMaterial(message, position, container, content, isCustomBubbleColor)
         ChatMessageType.FILE -> FileBubbleMaterial(
             message = message,
             container = container,
@@ -1756,6 +1746,7 @@ private fun ChatBubbleMaterial(
             downloading = message.chatRecordMsgId != 0L &&
                 message.chatRecordMsgId == downloadingFileMsgId,
             downloadProgress = fileDownloadProgress,
+            isCustomBubbleColor = isCustomBubbleColor,
         )
         ChatMessageType.VOICE -> VoiceBubbleMaterial(message, container, content, position)
         ChatMessageType.CALL -> CallBubbleMaterial(message, container, content, position)
@@ -1764,7 +1755,7 @@ private fun ChatBubbleMaterial(
         ChatMessageType.RED_PACKET -> RedPacketBubbleMaterial(message, position)
         ChatMessageType.LINK -> LinkBubbleMaterial(message, container, content, position)
         ChatMessageType.CHAT_RECORD -> ChatRecordBubbleMaterial(message, container, content, position)
-        ChatMessageType.VIDEO -> VideoBubbleMaterial(message, position)
+        ChatMessageType.VIDEO -> VideoBubbleMaterial(message, position, container, content, isCustomBubbleColor)
         ChatMessageType.ARK -> ArkCardBubbleMaterial(
             message = message,
             container = container,
@@ -2092,14 +2083,29 @@ private fun MultiPartBubbleMaterial(
     container: Color,
     content: Color,
     position: ChatBubblePosition,
+    isCustomBubbleColor: Boolean = false,
 ) {
     val navigator = LocalNavigator.current
     val imageLauncher = LocalChatImageLauncher.current
     val colorScheme = MaterialTheme.colorScheme
     val imageLabel = stringResource(R.string.chat_image_message)
+    val largeCorner = rememberChatBubbleLargeCorner()
+    val partCorner = (largeCorner - 8.dp).coerceAtLeast(0.dp)
     val gradient = remember(colorScheme.secondaryContainer, colorScheme.tertiaryContainer) {
         Brush.linearGradient(listOf(colorScheme.secondaryContainer, colorScheme.tertiaryContainer))
     }
+    // 自定义气泡颜色时图片占位底色/字色跟随气泡内容色，否则保持主题渐变与默认占位色。
+    val partPlaceholderBrush = if (isCustomBubbleColor) {
+        SolidColor(content.copy(alpha = 0.10f))
+    } else {
+        gradient
+    }
+    val partPlaceholderIconTint = if (isCustomBubbleColor) {
+        content.copy(alpha = 0.9f)
+    } else {
+        colorScheme.onSecondaryContainer.copy(alpha = 0.9f)
+    }
+    val partPlaceholderTextColor = if (isCustomBubbleColor) content else colorScheme.onSecondaryContainer
     val context = androidx.compose.ui.platform.LocalContext.current
     val uriHandler = remember(context) { openLinkHandler(context) }
     // 只有「文字 + 小黄脸」时走行内渲染：表情和文字同高，不单独占一行/放大。
@@ -2153,12 +2159,16 @@ private fun MultiPartBubbleMaterial(
                             }
                             Box(
                                 modifier = imageModifier
-                                    .clip(RoundedCornerShape(if (emojiPart) 6.dp else 10.dp))
+                                    .clip(
+                                        RoundedCornerShape(
+                                            if (emojiPart) largeCorner else partCorner,
+                                        ),
+                                    )
                                     .then(
                                         if (emojiPart) {
                                             Modifier
                                         } else {
-                                            Modifier.background(gradient)
+                                            Modifier.background(partPlaceholderBrush)
                                         },
                                     )
                                     .clickable {
@@ -2196,7 +2206,7 @@ private fun MultiPartBubbleMaterial(
                                         tint = if (emojiPart) {
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         } else {
-                                            colorScheme.onSecondaryContainer.copy(alpha = 0.9f)
+                                            partPlaceholderIconTint
                                         },
                                         modifier = Modifier.size(if (emojiPart) 26.dp else 38.dp),
                                     )
@@ -2204,7 +2214,7 @@ private fun MultiPartBubbleMaterial(
                                         Text(
                                             text = part.text.ifBlank { imageLabel },
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = colorScheme.onSecondaryContainer,
+                                            color = partPlaceholderTextColor,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier
@@ -2226,10 +2236,16 @@ private fun MultiPartBubbleMaterial(
 }
 
 @Composable
-private fun ImageBubbleMaterial(message: ChatMessage, position: ChatBubblePosition) {
+private fun ImageBubbleMaterial(
+    message: ChatMessage,
+    position: ChatBubblePosition,
+    container: Color,
+    content: Color,
+    isCustomBubbleColor: Boolean = false,
+) {
     // 收藏表情 / 表情包图片：不套图片气泡，按表情尺寸小图渲染（TIM 里的「表情」形态）。
     if (message.isEmojiImage) {
-        EmojiImageBubbleMaterial(message)
+        EmojiImageBubbleMaterial(message, position)
         return
     }
     val navigator = LocalNavigator.current
@@ -2238,6 +2254,14 @@ private fun ImageBubbleMaterial(message: ChatMessage, position: ChatBubblePositi
     val gradient = remember(colorScheme.secondaryContainer, colorScheme.tertiaryContainer) {
         Brush.linearGradient(listOf(colorScheme.secondaryContainer, colorScheme.tertiaryContainer))
     }
+    // 自定义气泡颜色时占位底跟随气泡底色、图标/文字跟随内容色；未自定义保持原渐变与占位色。
+    val placeholderBrush = if (isCustomBubbleColor) SolidColor(container) else gradient
+    val placeholderIconTint = if (isCustomBubbleColor) {
+        content.copy(alpha = 0.9f)
+    } else {
+        colorScheme.onSecondaryContainer.copy(alpha = 0.9f)
+    }
+    val placeholderTextColor = if (isCustomBubbleColor) content else colorScheme.onSecondaryContainer
     val ratio = remember(message.imagePath, message.imageWidth, message.imageHeight) {
         when {
             message.imageWidth > 0 && message.imageHeight > 0 ->
@@ -2250,7 +2274,7 @@ private fun ImageBubbleMaterial(message: ChatMessage, position: ChatBubblePositi
             .width(220.dp)
             .height((220f / ratio).dp)
             .clip(chatBubbleShapeFor(position, message.isMe))
-            .background(gradient)
+            .background(placeholderBrush)
             .clickable {
                 imageLauncher?.invoke(message, -1)
                     ?: message.imagePath?.let {
@@ -2278,13 +2302,13 @@ private fun ImageBubbleMaterial(message: ChatMessage, position: ChatBubblePositi
             Icon(
                 imageVector = Icons.Filled.Image,
                 contentDescription = stringResource(R.string.chat_image_message),
-                tint = colorScheme.onSecondaryContainer.copy(alpha = 0.9f),
+                tint = placeholderIconTint,
                 modifier = Modifier.size(38.dp),
             )
             Text(
                 text = message.content,
                 style = MaterialTheme.typography.labelMedium,
-                color = colorScheme.onSecondaryContainer,
+                color = placeholderTextColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
@@ -2298,9 +2322,9 @@ private fun ImageBubbleMaterial(message: ChatMessage, position: ChatBubblePositi
     }
 }
 
-/** 表情图片：无气泡框、无背景，限制最大尺寸类似 TIM 的表情展示。 */
+/** 表情图片：无气泡框、无背景，仅裁剪圆角跟随气泡圆角，限制最大尺寸类似 TIM 的表情展示。 */
 @Composable
-private fun EmojiImageBubbleMaterial(message: ChatMessage) {
+private fun EmojiImageBubbleMaterial(message: ChatMessage, position: ChatBubblePosition) {
     val navigator = LocalNavigator.current
     val imageLauncher = LocalChatImageLauncher.current
     val ratio = remember(message.imagePath, message.imageWidth, message.imageHeight) {
@@ -2316,6 +2340,7 @@ private fun EmojiImageBubbleMaterial(message: ChatMessage) {
         modifier = Modifier
             .width(widthDp.dp)
             .height(heightDp.dp)
+            .clip(chatBubbleShapeFor(position, message.isMe))
             .clickable {
                 imageLauncher?.invoke(message, -1)
                     ?: message.imagePath?.let {
@@ -2358,14 +2383,24 @@ private fun FileBubbleMaterial(
     onClick: () -> Unit = {},
     downloading: Boolean = false,
     downloadProgress: Int = -1,
+    isCustomBubbleColor: Boolean = false,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val iconBackground = if (message.isMe) {
+    // 自定义气泡颜色时图标底/图标色跟随气泡内容色，未自定义保持原逻辑。
+    val iconBackground = if (isCustomBubbleColor) {
+        content.copy(alpha = 0.18f)
+    } else if (message.isMe) {
         colorScheme.onPrimary.copy(alpha = 0.18f)
     } else {
         colorScheme.secondaryContainer
     }
-    val iconTint = if (message.isMe) colorScheme.onPrimary else colorScheme.onSecondaryContainer
+    val iconTint = if (isCustomBubbleColor) {
+        content
+    } else if (message.isMe) {
+        colorScheme.onPrimary
+    } else {
+        colorScheme.onSecondaryContainer
+    }
     // 已下载（本地文件存在）→ 打开图标；未下载/文件缺失 → 下载图标。
     val downloaded = !message.mediaPath.isNullOrBlank() && File(message.mediaPath).isFile
     Surface(
@@ -3385,7 +3420,7 @@ private fun ArkCardBubbleMaterial(
                     Modifier
                 },
             ),
-        shape = RoundedCornerShape(16.dp),
+        shape = chatBubbleShapeFor(position, message.isMe),
         // 与普通气泡同色：自己=primary/onPrimary，别人=surfaceContainerHighest/onSurface。
         color = container,
         contentColor = content,
@@ -3530,7 +3565,13 @@ internal fun openVideoMessage(
 }
 
 @Composable
-private fun VideoBubbleMaterial(message: ChatMessage, position: ChatBubblePosition) {
+private fun VideoBubbleMaterial(
+    message: ChatMessage,
+    position: ChatBubblePosition,
+    container: Color,
+    content: Color,
+    isCustomBubbleColor: Boolean = false,
+) {
     val navigator = LocalNavigator.current
     val context = LocalContext.current
     // 视频宽高由 bridge 放在 imageWidth/imageHeight 上；无元数据时退回 16:9。
@@ -3547,8 +3588,16 @@ private fun VideoBubbleMaterial(message: ChatMessage, position: ChatBubblePositi
     // 缩略图兜底：videoThumbPath 缺失时从本地 videoPath 抽首帧（异步、缓存）。
     val thumbPath = rememberVideoThumbnailPath(message)
     val bitmap = rememberLocalImage(thumbPath, maxDimension = 512)
-    val placeholderColor = MaterialTheme.colorScheme.surfaceContainerHighest
-    val placeholderContent = MaterialTheme.colorScheme.onSurfaceVariant
+    val placeholderColor = if (isCustomBubbleColor) {
+        container
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHighest
+    }
+    val placeholderContent = if (isCustomBubbleColor) {
+        content
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
     // 点击统一走共享分支（本地播放 / 在线 URL / 无法播放 Toast）。
     val onVideoClick: () -> Unit = {
         openVideoMessage(
@@ -3639,6 +3688,20 @@ private fun VideoBubbleMaterial(message: ChatMessage, position: ChatBubblePositi
 @Composable
 private fun ReplyQuoteMaterial(message: ChatMessage, onClick: () -> Unit = {}) {
     val colorScheme = MaterialTheme.colorScheme
+    val isMe = message.isMe
+    val quoteBubbleColors = rememberBubbleColors(
+        isMe = isMe,
+        defaultContainer = if (isMe) colorScheme.primary else colorScheme.surfaceContainerHighest,
+        defaultContent = if (isMe) colorScheme.onPrimary else colorScheme.onSurface,
+    )
+    val customColor = quoteBubbleColors.isCustom
+    val quoteBackground = if (customColor) quoteBubbleColors.container else colorScheme.surfaceContainerHigh
+    val quoteAccent = if (customColor) quoteBubbleColors.content else colorScheme.primary
+    val quoteBody = if (customColor) {
+        quoteBubbleColors.content.copy(alpha = 0.78f)
+    } else {
+        colorScheme.onSurfaceVariant
+    }
     val name = message.replyToName.ifBlank { "对方" }
     val content = message.replyToContent.ifBlank { "[消息]" }
     Row(
@@ -3647,7 +3710,7 @@ private fun ReplyQuoteMaterial(message: ChatMessage, onClick: () -> Unit = {}) {
             .padding(bottom = 2.dp)
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .background(colorScheme.surfaceContainerHigh)
+            .background(quoteBackground)
             .padding(horizontal = 8.dp, vertical = 6.dp),
     ) {
         Box(
@@ -3655,21 +3718,21 @@ private fun ReplyQuoteMaterial(message: ChatMessage, onClick: () -> Unit = {}) {
                 .width(3.dp)
                 .heightIn(min = 28.dp)
                 .clip(RoundedCornerShape(2.dp))
-                .background(colorScheme.primary),
+                .background(quoteAccent),
         )
         Spacer(Modifier.width(8.dp))
         Column {
             Text(
                 text = "回复 $name",
                 style = MaterialTheme.typography.labelMedium,
-                color = colorScheme.primary,
+                color = quoteAccent,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = content,
                 style = MaterialTheme.typography.bodySmall,
-                color = colorScheme.onSurfaceVariant,
+                color = quoteBody,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
