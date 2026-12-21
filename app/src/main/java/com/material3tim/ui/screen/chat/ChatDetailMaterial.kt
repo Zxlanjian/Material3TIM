@@ -1315,12 +1315,7 @@ internal fun ChatMessageItemMaterial(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = item.group.spacingBefore)
-            .chatLocateHighlight(
-                highlighted = message.id == locateHighlightId,
-                token = locateHighlightToken,
-                color = MaterialTheme.colorScheme.primary,
-            ),
+            .padding(top = item.group.spacingBefore),
     ) {
         message.timeSeparator?.let { separator ->
             TimeSeparatorMaterial(separator)
@@ -1362,6 +1357,8 @@ internal fun ChatMessageItemMaterial(
                 selfGroupName = selfGroupName,
                 senderRole = senderRole,
                 onArkGroupNoticeClick = onArkGroupNoticeClick,
+                locateHighlightId = locateHighlightId,
+                locateHighlightToken = locateHighlightToken,
             )
         }
     }
@@ -1388,6 +1385,8 @@ private fun MessageRowMaterial(
     selfGroupName: String? = null,
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
     senderRole: GroupMemberRole? = null,
+    locateHighlightId: String? = null,
+    locateHighlightToken: Int = 0,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val isMe = message.isMe
@@ -1513,6 +1512,8 @@ private fun MessageRowMaterial(
                         downloadingFileMsgId = downloadingFileMsgId,
                         fileDownloadProgress = fileDownloadProgress,
                         onArkGroupNoticeClick = onArkGroupNoticeClick,
+                        highlighted = message.id == locateHighlightId,
+                        highlightToken = locateHighlightToken,
                     )
                 } else {
                     BubbleActionMenuHost(
@@ -1528,6 +1529,8 @@ private fun MessageRowMaterial(
                             downloadingFileMsgId = downloadingFileMsgId,
                             fileDownloadProgress = fileDownloadProgress,
                             onArkGroupNoticeClick = onArkGroupNoticeClick,
+                            highlighted = message.id == locateHighlightId,
+                            highlightToken = locateHighlightToken,
                         )
                     }
                 }
@@ -1748,6 +1751,8 @@ private fun ChatBubbleMaterial(
     fileDownloadProgress: Int = -1,
     canRecallOthers: Boolean = false,
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
+    highlighted: Boolean = false,
+    highlightToken: Int = 0,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val isMe = message.isMe
@@ -1759,12 +1764,19 @@ private fun ChatBubbleMaterial(
     val container = bubbleColors.container
     val content = bubbleColors.content
     val isCustomBubbleColor = bubbleColors.isCustom
+    val bubbleShape = chatBubbleShapeFor(position, message.isMe)
+    val highlightColor = if (isCustomBubbleColor) content else colorScheme.primary
+    val highlightModifier = if (highlighted) {
+        Modifier.chatLocateHighlight(true, highlightToken, highlightColor, bubbleShape)
+    } else {
+        Modifier
+    }
     if (message.parts.isNotEmpty()) {
         // 多元素消息（文本+表情+图片混排）：按 parts 顺序渲染，避免只显示第一个元素丢图。
-        MultiPartBubbleMaterial(message, container, content, position, isCustomBubbleColor)
+        MultiPartBubbleMaterial(message, container, content, position, isCustomBubbleColor, highlightModifier)
     } else when (message.type) {
-        ChatMessageType.TEXT -> TextBubbleMaterial(message, container, content, position)
-        ChatMessageType.IMAGE -> ImageBubbleMaterial(message, position, container, content, isCustomBubbleColor)
+        ChatMessageType.TEXT -> TextBubbleMaterial(message, container, content, position, highlightModifier)
+        ChatMessageType.IMAGE -> ImageBubbleMaterial(message, position, container, content, isCustomBubbleColor, highlightModifier)
         ChatMessageType.FILE -> FileBubbleMaterial(
             message = message,
             container = container,
@@ -1775,21 +1787,23 @@ private fun ChatBubbleMaterial(
                 message.chatRecordMsgId == downloadingFileMsgId,
             downloadProgress = fileDownloadProgress,
             isCustomBubbleColor = isCustomBubbleColor,
+            modifier = highlightModifier,
         )
-        ChatMessageType.VOICE -> VoiceBubbleMaterial(message, container, content, position)
-        ChatMessageType.CALL -> CallBubbleMaterial(message, container, content, position)
-        ChatMessageType.SUPER_EMOJI -> SuperEmojiBubbleMaterial(message, container, content, position)
-        ChatMessageType.SYS_FACE -> SystemFaceBubbleMaterial(message, container, content, position)
-        ChatMessageType.RED_PACKET -> RedPacketBubbleMaterial(message, position)
-        ChatMessageType.LINK -> LinkBubbleMaterial(message, container, content, position)
-        ChatMessageType.CHAT_RECORD -> ChatRecordBubbleMaterial(message, container, content, position)
-        ChatMessageType.VIDEO -> VideoBubbleMaterial(message, position, container, content, isCustomBubbleColor)
+        ChatMessageType.VOICE -> VoiceBubbleMaterial(message, container, content, position, highlightModifier)
+        ChatMessageType.CALL -> CallBubbleMaterial(message, container, content, position, highlightModifier)
+        ChatMessageType.SUPER_EMOJI -> SuperEmojiBubbleMaterial(message, container, content, position, highlightModifier)
+        ChatMessageType.SYS_FACE -> SystemFaceBubbleMaterial(message, container, content, position, highlightModifier)
+        ChatMessageType.RED_PACKET -> RedPacketBubbleMaterial(message, position, highlightModifier)
+        ChatMessageType.LINK -> LinkBubbleMaterial(message, container, content, position, highlightModifier)
+        ChatMessageType.CHAT_RECORD -> ChatRecordBubbleMaterial(message, container, content, position, highlightModifier)
+        ChatMessageType.VIDEO -> VideoBubbleMaterial(message, position, container, content, isCustomBubbleColor, highlightModifier)
         ChatMessageType.ARK -> ArkCardBubbleMaterial(
             message = message,
             container = container,
             content = content,
             position = position,
             onArkGroupNoticeClick = onArkGroupNoticeClick,
+            modifier = highlightModifier,
         )
         ChatMessageType.SYSTEM -> Unit
     }
@@ -1879,9 +1893,11 @@ private fun TextBubbleMaterial(
     container: Color,
     content: Color,
     position: ChatBubblePosition,
+    modifier: Modifier = Modifier,
 ) {
     val messageBodyStyle = customMessageTextStyle(MaterialTheme.typography.bodyLarge)
     Surface(
+        modifier = modifier,
         shape = chatBubbleShapeFor(position, message.isMe),
         color = container,
         contentColor = content,
@@ -2018,6 +2034,7 @@ private fun InlinePartsBubbleMaterial(
     uriHandler: androidx.compose.ui.platform.UriHandler,
     parts: List<ChatPart> = message.parts,
     facePlayToken: Int = 0,
+    modifier: Modifier = Modifier,
 ) {
     val annotated = remember(parts) {
         buildAnnotatedString {
@@ -2083,6 +2100,7 @@ private fun InlinePartsBubbleMaterial(
         }.toMap()
     }
     Surface(
+        modifier = modifier,
         shape = chatBubbleShapeFor(position, message.isMe),
         color = container,
         contentColor = content,
@@ -2112,6 +2130,7 @@ private fun MultiPartBubbleMaterial(
     content: Color,
     position: ChatBubblePosition,
     isCustomBubbleColor: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     val navigator = LocalNavigator.current
     val imageLauncher = LocalChatImageLauncher.current
@@ -2142,10 +2161,11 @@ private fun MultiPartBubbleMaterial(
             it.kind == ChatPartKind.IMAGE && !it.isSystemFace && !it.isSuperEmoji
         }
     ) {
-        InlinePartsBubbleMaterial(message, container, content, position, uriHandler)
+        InlinePartsBubbleMaterial(message, container, content, position, uriHandler, modifier = modifier)
         return
     }
     Surface(
+        modifier = modifier,
         shape = chatBubbleShapeFor(position, message.isMe),
         color = container,
         contentColor = content,
@@ -2275,10 +2295,11 @@ private fun ImageBubbleMaterial(
     container: Color,
     content: Color,
     isCustomBubbleColor: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     // 收藏表情 / 表情包图片：不套图片气泡，按表情尺寸小图渲染（TIM 里的「表情」形态）。
     if (message.isEmojiImage) {
-        EmojiImageBubbleMaterial(message, position)
+        EmojiImageBubbleMaterial(message, position, modifier)
         return
     }
     val navigator = LocalNavigator.current
@@ -2309,7 +2330,7 @@ private fun ImageBubbleMaterial(
     }
     val longHeight = minOf(220f / rawRatio.coerceAtLeast(0.05f), longMaxHeight.value).dp
     Box(
-        modifier = Modifier
+        modifier = modifier
             .width(220.dp)
             .height(if (isLongImage) longHeight else (220f / ratio).dp)
             .clip(chatBubbleShapeFor(position, message.isMe))
@@ -2365,7 +2386,11 @@ private fun ImageBubbleMaterial(
 
 /** 表情图片：无气泡框、无背景，仅裁剪圆角跟随气泡圆角，限制最大尺寸类似 TIM 的表情展示。 */
 @Composable
-private fun EmojiImageBubbleMaterial(message: ChatMessage, position: ChatBubblePosition) {
+private fun EmojiImageBubbleMaterial(
+    message: ChatMessage,
+    position: ChatBubblePosition,
+    modifier: Modifier = Modifier,
+) {
     val navigator = LocalNavigator.current
     val imageLauncher = LocalChatImageLauncher.current
     val ratio = remember(message.imagePath, message.imageWidth, message.imageHeight) {
@@ -2378,7 +2403,7 @@ private fun EmojiImageBubbleMaterial(message: ChatMessage, position: ChatBubbleP
     val widthDp = 132f
     val heightDp = (widthDp / ratio).coerceIn(72f, 190f)
     Box(
-        modifier = Modifier
+        modifier = modifier
             .width(widthDp.dp)
             .height(heightDp.dp)
             .clip(chatBubbleShapeFor(position, message.isMe))
@@ -2425,6 +2450,7 @@ private fun FileBubbleMaterial(
     downloading: Boolean = false,
     downloadProgress: Int = -1,
     isCustomBubbleColor: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     // 自定义气泡颜色时图标底/图标色跟随气泡内容色，未自定义保持原逻辑。
@@ -2446,6 +2472,7 @@ private fun FileBubbleMaterial(
     val downloaded = !message.mediaPath.isNullOrBlank() && File(message.mediaPath).isFile
     Surface(
         onClick = onClick,
+        modifier = modifier,
         shape = chatBubbleShapeFor(position, message.isMe),
         color = container,
         contentColor = content,
@@ -2526,10 +2553,11 @@ private fun SystemFaceBubbleMaterial(
     container: Color,
     content: Color,
     position: ChatBubblePosition,
+    modifier: Modifier = Modifier,
 ) {
     var facePlayToken by remember(message.id) { androidx.compose.runtime.mutableIntStateOf(0) }
     androidx.compose.foundation.layout.Box(
-        modifier = Modifier.clickable(
+        modifier = modifier.clickable(
             indication = null,
             interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
         ) { facePlayToken += 1 },
@@ -2565,10 +2593,11 @@ private fun SuperEmojiBubbleMaterial(
     container: Color,
     content: Color,
     position: ChatBubblePosition,
+    modifier: Modifier = Modifier,
 ) {
     var facePlayToken by remember(message.id) { androidx.compose.runtime.mutableIntStateOf(0) }
     androidx.compose.foundation.layout.Box(
-        modifier = Modifier.clickable(
+        modifier = modifier.clickable(
             indication = null,
             interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
         ) { facePlayToken += 1 },
@@ -2605,8 +2634,10 @@ private fun CallBubbleMaterial(
     container: Color,
     content: Color,
     position: ChatBubblePosition,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
+        modifier = modifier,
         shape = chatBubbleShapeFor(position, message.isMe),
         color = container,
         contentColor = content,
@@ -2640,6 +2671,7 @@ private fun VoiceBubbleMaterial(
     container: Color,
     content: Color,
     position: ChatBubblePosition,
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val playing = VoicePlaybackController.isPlaying(message.id)
@@ -2660,7 +2692,7 @@ private fun VoiceBubbleMaterial(
                 Toast.makeText(context, unavailableText, Toast.LENGTH_SHORT).show()
             }
         },
-        modifier = Modifier.widthIn(min = 160.dp),
+        modifier = modifier.widthIn(min = 160.dp),
         shape = chatBubbleShapeFor(position, message.isMe),
         color = container,
         contentColor = content,
@@ -2722,7 +2754,11 @@ private fun VoiceBubbleMaterial(
  * 有 bridge 数据（billNo + authkey）时可点击打开 TIM 原生领取；无数据保持旧样式且不可点。
  */
 @Composable
-private fun RedPacketBubbleMaterial(message: ChatMessage, position: ChatBubblePosition) {
+private fun RedPacketBubbleMaterial(
+    message: ChatMessage,
+    position: ChatBubblePosition,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     val canOpen = message.canOpenRedPacket()
     val grabbed = message.isRedPacketGrabbed()
@@ -2743,7 +2779,7 @@ private fun RedPacketBubbleMaterial(message: ChatMessage, position: ChatBubblePo
     // TIM 本地有更准确的状态文案（已领取/已领完/…）时直接显示它。
     val statusText = stateText.ifBlank { stringResource(statusRes) }
     Row(
-        modifier = Modifier
+        modifier = modifier
             .widthIn(min = 210.dp)
             .clip(chatBubbleShapeFor(position, message.isMe))
             .background(MaterialTheme.colorScheme.primary)
@@ -2834,8 +2870,10 @@ private fun LinkBubbleMaterial(
     container: Color,
     content: Color,
     position: ChatBubblePosition,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
+        modifier = modifier,
         shape = chatBubbleShapeFor(position, message.isMe),
         color = container,
         contentColor = content,
@@ -3374,6 +3412,7 @@ private fun ChatRecordBubbleMaterial(
     container: Color,
     content: Color,
     position: ChatBubblePosition,
+    modifier: Modifier = Modifier,
 ) {
     val navigator = LocalNavigator.current
     // 共用点击逻辑：读取当前页 parent/root、打日志并构造 Route（聊天页 parent/root=0）。
@@ -3386,7 +3425,7 @@ private fun ChatRecordBubbleMaterial(
         shape = chatBubbleShapeFor(position, message.isMe),
         color = container,
         contentColor = content,
-        modifier = Modifier
+        modifier = modifier
             .widthIn(max = metrics.maxWidthDp.dp)
             .clickable(onClick = onRecordClick),
     ) {
@@ -3435,6 +3474,7 @@ private fun ArkCardBubbleMaterial(
     content: Color,
     position: ChatBubblePosition,
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
+    modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -3446,14 +3486,14 @@ private fun ArkCardBubbleMaterial(
         message.arkJumpUrl.isNotBlank() ||
         !message.arkPreviewPath.isNullOrBlank()
     if (!hasCardContent) {
-        TextBubbleMaterial(message, container, content, position)
+        TextBubbleMaterial(message, container, content, position, modifier)
         return
     }
     val previewBitmap = rememberLocalImage(message.arkPreviewPath, maxDimension = 720)
     val jumpUrl = message.arkJumpUrl
     val clickable = message.arkGroupNotice || jumpUrl.isNotBlank()
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .widthIn(max = 280.dp)
             .then(
                 if (clickable) {
@@ -3620,6 +3660,7 @@ private fun VideoBubbleMaterial(
     container: Color,
     content: Color,
     isCustomBubbleColor: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     val navigator = LocalNavigator.current
     val context = LocalContext.current
@@ -3656,7 +3697,7 @@ private fun VideoBubbleMaterial(
         ) { route -> navigator.push(route) }
     }
     Box(
-        modifier = Modifier
+        modifier = modifier
             .width(if (hasMetadata) 220.dp else 120.dp)
             .height(
                 if (hasMetadata) {

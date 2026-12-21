@@ -176,6 +176,11 @@ internal class ChatComposerState(
         pendingImeWake = false
     }
 
+    /** 外部写入文本后请求输入栏聚焦并拉起 IME（如撤回后重新编辑）。 */
+    fun requestImeWake() {
+        pendingImeWake = true
+    }
+
     fun appendEmoji(emoji: String) {
         val current = text
         val cursor = textValue.selection.end.coerceIn(0, current.length)

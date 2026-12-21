@@ -1478,11 +1478,16 @@ private fun ChatDetailContent(
                     ),
                     android.widget.Toast.LENGTH_SHORT,
                 ).show()
+                android.util.Log.i(
+                    "Material3Tim",
+                    "recall: reedit msgId=$msgId ok=$ok len=${reeditText.length} " +
+                        "switch=${chatCustomization.recallReedit}",
+                )
                 if (ok) {
-                    // 撤回后重新编辑：把原文本放回输入框。
+                    // 撤回后重新编辑：把原文本放回输入框，并通过 pendingImeWake 让输入栏聚焦后拉起 IME。
                     if (chatCustomization.recallReedit && reeditText.isNotBlank()) {
                         composer.onTextChange(reeditText)
-                        runCatching { imeController.requestShow("recall-reedit") }
+                        composer.requestImeWake()
                     }
                     // 内核撤回后稍等再刷新，确保消息列表反映「已撤回」状态（500→250ms）。
                     delay(250)
@@ -2229,13 +2234,7 @@ private fun ChatDetailContent(
                 ?: recalledOriginals.keys.lastOrNull()
             val target = targetId?.let { recalledOriginals[it] }
             val index = target?.let { t -> messages.indexOfFirst { it.id == t.id } } ?: -1
-            if (target == null || index < 0) {
-                android.widget.Toast.makeText(
-                    context,
-                    context.getString(R.string.custom_recalled_origin_missing),
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
-            } else {
+            if (target != null && index >= 0) {
                 scope.launch {
                     chatListLazyState.animateScrollToItem(index)
                     // 滚到位后再起脉冲，避免动画在滚动途中消耗掉。
