@@ -8866,6 +8866,7 @@ internal object TimBridge {
         var sex = 0
         var age = 0
         var qid = ""
+        var birthday = ""
         var uin = uinForUid(uid)
         runCatching {
             val service = profileService ?: return@runCatching
@@ -8892,6 +8893,11 @@ internal object TimBridge {
                 qid = (invokeGetter(base, "getQid") as? String).orEmpty()
                 sex = (invokeGetter(base, "getSex") as? Number)?.toInt() ?: 0
                 age = (invokeGetter(base, "getAge") as? Number)?.toInt() ?: 0
+                birthday = formatBirthday(
+                    (invokeGetter(base, "getBirthdayYear") as? Number)?.toInt() ?: 0,
+                    (invokeGetter(base, "getBirthdayMonth") as? Number)?.toInt() ?: 0,
+                    (invokeGetter(base, "getBirthdayDay") as? Number)?.toInt() ?: 0,
+                )
             }
         }
         val displayName = cleanDisplayName(
@@ -8933,6 +8939,8 @@ internal object TimBridge {
             gender = sex,
             age = age,
             qid = qid,
+            birthday = birthday,
+            qzone = if (uin != 0L) uin.toString() else "",
         )
     }
 
@@ -9053,6 +9061,7 @@ internal object TimBridge {
             var sex = 0
             var age = 0
             var qid = ""
+            var birthday = ""
             var kernelIsBuddy = false
             runCatching {
                 val service = profileService ?: return@runCatching
@@ -9077,6 +9086,11 @@ internal object TimBridge {
                         qid = (invokeGetter(base, "getQid") as? String).orEmpty()
                         sex = (invokeGetter(base, "getSex") as? Number)?.toInt() ?: 0
                         age = (invokeGetter(base, "getAge") as? Number)?.toInt() ?: 0
+                        birthday = formatBirthday(
+                            (invokeGetter(base, "getBirthdayYear") as? Number)?.toInt() ?: 0,
+                            (invokeGetter(base, "getBirthdayMonth") as? Number)?.toInt() ?: 0,
+                            (invokeGetter(base, "getBirthdayDay") as? Number)?.toInt() ?: 0,
+                        )
                     }
                     kernelIsBuddy = (invokeGetter(info, "getIsBuddy") as? Boolean) == true
                 }
@@ -9112,6 +9126,17 @@ internal object TimBridge {
                 idUin,
                 targetUid,
             )
+            // 群成员资料：入群时间 / 最近发言（MemberInfo.getJoinTime / getLastSpeakTime，秒级）。
+            var joinTimeMs = 0L
+            var lastSpeakTimeMs = 0L
+            if (isGroupChat && groupCode != 0L) {
+                val memberExtra = queryGroupMemberExtra(groupCode, targetUid, targetUin)
+                if (memberExtra != null) {
+                    joinTimeMs = toMillis(memberExtra.first)
+                    lastSpeakTimeMs = toMillis(memberExtra.second)
+                    if (qid.isBlank()) qid = memberExtra.third
+                }
+            }
             val avatar = targetMember?.avatarPath ?: userAvatarPath(targetUid, targetUin)
             val avatarSeed = seedFor(targetUin, targetUid.hashCode() and 0x7fffffff)
             val contact = ContactItem(
@@ -9142,6 +9167,10 @@ internal object TimBridge {
                 gender = sex,
                 age = age,
                 qid = qid,
+                joinTime = joinTimeMs,
+                lastSpeakTime = lastSpeakTimeMs,
+                birthday = birthday,
+                qzone = if (targetUin != 0L) targetUin.toString() else "",
             )
             Log.i(
                 TAG,
@@ -13582,6 +13611,61 @@ internal object TimBridge {
             } finally {
                 groupMembersRefreshInFlight.remove(groupCode)
             }
+        }
+    }
+
+    /** 生日 y/m/d → "yyyy-M-d"；全 0 视为未设置。 */
+    private fun formatBirthday(year: Int, month: Int, day: Int): String {
+        if (year <= 0 && month <= 0 && day <= 0) return ""
+        return "$year-$month-$day"
+    }
+
+    /** 秒/毫秒时间戳统一转毫秒（群成员 getJoinTime/getLastSpeakTime 为秒）。 */
+    private fun toMillis(raw: Long): Long {
+        if (raw <= 0) return 0L
+        return if (raw < 10_000_000_000L) raw * 1000L else raw
+    }
+
+    /**
+     * 群成员附加资料：入群时间 / 最近发言（秒）/ qid。
+     * 内核 MemberInfo.getJoinTime()/getLastSpeakTime()/getQid()（见反编译 MemberInfo.smali）。
+     * 失败返回 null。
+     */
+    private fun queryGroupMemberExtra(
+        groupCode: Long,
+        uid: String,
+        uin: Long,
+    ): Triple<Long, Long, String>? {
+        if (groupCode == 0L || (uid.isBlank() && uin == 0L)) return null
+        return try {
+            val cl = hostClassLoader() ?: return null
+            val service = kernelService?.let { invokeGetter(it, "getGroupService") } ?: return null
+            val method = service.javaClass.methods.firstOrNull {
+                it.name == "getAllMemberListV2" && it.parameterCount == 3
+            } ?: return null
+            val args = awaitCallback(
+                cl,
+                "com.tencent.qqnt.kernel.nativeinterface.IGroupMemberListCallback",
+                6_000L,
+            ) { proxy -> method.invoke(service, groupCode, false, proxy) }
+            val listResult = args.getOrNull(2) ?: return null
+            @Suppress("UNCHECKED_CAST")
+            val infos = invokeGetter(listResult, "getInfos") as? Map<*, *> ?: return null
+            val info = (if (uid.isNotBlank()) infos[uid] else null)
+                ?: infos.values.firstOrNull { obj ->
+                    obj != null && (
+                        (uid.isNotBlank() && invokeGetter(obj, "getUid") == uid) ||
+                            (uin != 0L && (invokeGetter(obj, "getUin") as? Number)?.toLong() == uin)
+                    )
+                }
+                ?: return null
+            val join = (invokeGetter(info, "getJoinTime") as? Number)?.toLong() ?: 0L
+            val speak = (invokeGetter(info, "getLastSpeakTime") as? Number)?.toLong() ?: 0L
+            val memberQid = (invokeGetter(info, "getQid") as? String).orEmpty()
+            Triple(join, speak, memberQid)
+        } catch (t: Throwable) {
+            Log.w(TAG, "userProfile: memberExtra failed group=$groupCode uid=$uid: ${t.javaClass.simpleName}")
+            null
         }
     }
 

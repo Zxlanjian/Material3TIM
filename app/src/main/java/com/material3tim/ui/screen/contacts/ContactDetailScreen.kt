@@ -203,6 +203,10 @@ fun ContactDetailScreen(
             gender = loaded.gender,
             age = loaded.age,
             qid = loaded.qid,
+            joinTime = loaded.joinTime,
+            lastSpeakTime = loaded.lastSpeakTime,
+            birthday = loaded.birthday,
+            qzone = loaded.qzone,
         )
     }
     val pageDetail: ContactDetail? = when {
@@ -320,6 +324,46 @@ fun ContactDetailScreen(
             onDeleteFriendSuccess = onDeleteFriendSuccess,
         )
     }
+}
+
+/** 群成员资料：入群时间（毫秒）→「yyyy年MM月dd日」（本地时区）；0 返回空由 UI 显示未设置。 */
+@Composable
+internal fun groupJoinTimeText(joinTime: Long): String {
+    if (joinTime <= 0L) return ""
+    val dt = java.time.Instant.ofEpochMilli(joinTime).atZone(java.time.ZoneId.systemDefault())
+    return stringResource(R.string.contact_join_time_format, dt.year, dt.monthValue, dt.dayOfMonth)
+}
+
+/** 群成员资料：最近发言（毫秒）→ 相对时间文案；0 返回空由 UI 显示未设置。 */
+@Composable
+internal fun groupLastSpeakText(lastSpeakTime: Long): String {
+    if (lastSpeakTime <= 0L) return ""
+    val now = System.currentTimeMillis()
+    val zone = java.time.ZoneId.systemDefault()
+    val target = java.time.Instant.ofEpochMilli(lastSpeakTime).atZone(zone)
+    val today = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    val targetDate = target.toLocalDate()
+    val hhmm = String.format(java.util.Locale.getDefault(), "%02d:%02d", target.hour, target.minute)
+    val diffMs = now - lastSpeakTime
+    return when {
+        targetDate == today -> {
+            // 1 小时内显示「N分钟前」（不足 1 分钟按 1 分钟），更早显示今天 HH:mm。
+            if (diffMs in 0 until 60 * 60_000L) {
+                val minutes = maxOf(1L, diffMs / 60_000L)
+                stringResource(R.string.contact_last_speak_minutes_ago, minutes)
+            } else {
+                stringResource(R.string.contact_last_speak_today, hhmm)
+            }
+        }
+        targetDate == today.minusDays(1) -> stringResource(R.string.contact_last_speak_yesterday, hhmm)
+        else -> stringResource(R.string.contact_last_speak_date, target.monthValue, target.dayOfMonth, hhmm)
+    }
+}
+
+/** 群成员账号：仅纯数字 TIM 号（uin）可展示，其它（uid 兜底）视为未设置。 */
+internal fun groupAccountText(timId: String): String {
+    val trimmed = timId.trim()
+    return if (trimmed.isNotEmpty() && trimmed.all { it.isDigit() }) trimmed else ""
 }
 
 /** 用户资料页加载中 / 加载失败（带重试）的兜底页。 */

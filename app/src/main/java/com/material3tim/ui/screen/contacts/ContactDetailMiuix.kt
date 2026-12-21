@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -62,11 +63,13 @@ import com.material3tim.ui.component.miuix.glass.rememberPageBackdrop
 import com.material3tim.ui.component.miuix.hyper.HyperTopAppBar
 import com.material3tim.ui.component.miuix.hyper.HyperTopBarIconButton
 import com.material3tim.ui.theme.LocalEnableBlur
+import com.material3tim.ui.util.ExternalLink
 import com.material3tim.ui.screen.chat.GroupMemberRole
 import com.material3tim.ui.screen.chat.MemberActionsDialogMiuix
 import com.material3tim.ui.screen.chat.canOperateMember
 import com.material3tim.ui.screen.chat.performGroupManageAction
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
@@ -136,6 +139,7 @@ internal fun ContactDetailMiuix(
         canOperateMember(manageRole, manageTarget)
     val comingSoon = stringResource(R.string.feature_coming_soon)
     val notSet = stringResource(R.string.contact_not_set)
+    val spaceOpenFailed = stringResource(R.string.contact_space_open_failed)
     val loadingText = stringResource(R.string.user_profile_loading)
     val profileFailedText = stringResource(R.string.user_profile_load_failed)
     // 资料行内容：未加载 → 加载中…；失败 → 加载失败；否则真实值/未设置。
@@ -181,6 +185,44 @@ internal fun ContactDetailMiuix(
             )
         },
         popupHost = { },
+        bottomBar = {
+            if (isGroupMemberProfile && !isSelfProfile) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colorScheme.surface)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (!isFriend) {
+                        Button(
+                            onClick = onAddFriend,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(
+                                color = colorScheme.secondaryContainer,
+                                contentColor = colorScheme.onSecondaryContainer,
+                            ),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.contact_add_friend),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = onSendMessage,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColorsPrimary(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.contact_send_message),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        },
         contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout)
             .only(WindowInsetsSides.Horizontal),
     ) { innerPadding ->
@@ -237,13 +279,36 @@ internal fun ContactDetailMiuix(
                         }
                     }
                 }
-                if (!isSelfProfile && !isProfileLoading && !isProfileLoadFailed) item(key = "actions") {
+                if (!isSelfProfile && !isGroupMemberProfile && !isProfileLoading && !isProfileLoadFailed) item(key = "actions") {
                     ContactDetailActionsMiuix(
                         isFriend = isFriend,
                         onSendMessage = onSendMessage,
                         onCall = showComingSoon,
                         onAddFriend = onAddFriend,
                     )
+                }
+                if (isGroupMemberProfile && !isSelfProfile && !isProfileLoading && !isProfileLoadFailed) {
+                    item(key = "group_member_info") {
+                        val nickname = detail.remark.ifBlank { detail.contact.name }
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            BasicComponent(
+                                title = stringResource(R.string.contact_nickname),
+                                summary = infoValue(nickname),
+                            )
+                            BasicComponent(
+                                title = stringResource(R.string.contact_account),
+                                summary = infoValue(groupAccountText(detail.timId)),
+                            )
+                            BasicComponent(
+                                title = stringResource(R.string.contact_join_time),
+                                summary = infoValue(groupJoinTimeText(detail.joinTime)),
+                            )
+                            BasicComponent(
+                                title = stringResource(R.string.contact_last_speak),
+                                summary = infoValue(groupLastSpeakText(detail.lastSpeakTime)),
+                            )
+                        }
+                    }
                 }
                 if (showRemarkEntry && !isSelfProfile && !isProfileLoading && !isProfileLoadFailed) {
                     item(key = "remark_action") {
@@ -270,9 +335,24 @@ internal fun ContactDetailMiuix(
                         detail = detail,
                         isProfileLoading = isProfileLoading,
                         isProfileLoadFailed = isProfileLoadFailed,
+                        isGroupMemberProfile = isGroupMemberProfile,
+                        onOpenQzone = {
+                            runCatching {
+                                ExternalLink.open(
+                                    context,
+                                    "https://user.qzone.qq.com/${detail.qzone}",
+                                )
+                            }.onFailure {
+                                Toast.makeText(
+                                    context,
+                                    spaceOpenFailed,
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        },
                     )
                 }
-                item(key = "tags") {
+                if (!isGroupMemberProfile) item(key = "tags") {
                     ContactTagsCardMiuix(
                         tags = detail.tags,
                         isProfileLoading = isProfileLoading,
@@ -544,7 +624,15 @@ private fun ContactDetailHeaderMiuix(
                     dataLineKind != 0 -> DataLine.DESCRIPTION
                     loading -> loadingText
                     loadFailed && contact.signature.isBlank() -> failedText
-                    else -> contact.signature.ifBlank { stringResource(R.string.contact_not_set) }
+                    else -> contact.signature.ifBlank {
+                        stringResource(
+                            if (isGroupMemberProfile) {
+                                R.string.contact_signature_placeholder_group
+                            } else {
+                                R.string.contact_not_set
+                            },
+                        )
+                    }
                 },
                 fontSize = 13.sp,
                 color = colorScheme.onSurfaceVariantSummary,
@@ -598,6 +686,8 @@ private fun ContactInfoCardMiuix(
     detail: ContactDetail,
     isProfileLoading: Boolean = false,
     isProfileLoadFailed: Boolean = false,
+    isGroupMemberProfile: Boolean = false,
+    onOpenQzone: () -> Unit = {},
 ) {
     val notSet = stringResource(R.string.contact_not_set)
     val loadingText = stringResource(R.string.user_profile_loading)
@@ -621,6 +711,34 @@ private fun ContactInfoCardMiuix(
         ""
     }
     Card(modifier = Modifier.fillMaxWidth()) {
+        if (isGroupMemberProfile) {
+            val nickname = detail.remark.ifBlank { detail.contact.name }
+            val hasQzone = detail.qzone.isNotBlank()
+            BasicComponent(
+                title = stringResource(R.string.contact_gender),
+                summary = infoValue(genderText),
+            )
+            BasicComponent(
+                title = stringResource(R.string.contact_birthday),
+                summary = infoValue(detail.birthday),
+            )
+            BasicComponent(
+                title = stringResource(R.string.contact_location),
+                summary = infoValue(detail.region),
+            )
+            if (hasQzone) {
+                BasicComponent(
+                    title = stringResource(R.string.contact_space),
+                    summary = stringResource(R.string.contact_space_of, nickname),
+                    onClick = onOpenQzone,
+                )
+            } else {
+                BasicComponent(
+                    title = stringResource(R.string.contact_space),
+                    summary = infoValue(""),
+                )
+            }
+        } else {
         BasicComponent(
             title = stringResource(R.string.contact_remark),
             summary = infoValue(detail.remark),
@@ -654,6 +772,7 @@ private fun ContactInfoCardMiuix(
             // 标签为空时走 infoValue，显示「未设置」而不是伪造的默认分组名。
             summary = infoValue(detail.tags.firstOrNull().orEmpty()),
         )
+        }
     }
 }
 

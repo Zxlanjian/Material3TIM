@@ -328,6 +328,11 @@ data class UserProfile(
     val age: Int = 0,
     val qid: String = "",
     val tags: List<String> = emptyList(),
+    /** 群成员资料（仅群聊场景填充）：入群时间（毫秒）、最近发言时间（毫秒）、生日 yyyy-M-d、空间 uin。 */
+    val joinTime: Long = 0L,
+    val lastSpeakTime: Long = 0L,
+    val birthday: String = "",
+    val qzone: String = "",
 )
 
 /** 消息发送状态（仅自己的消息有意义；bridge 从 MsgRecord.sendStatus 映射）。 */
@@ -378,4 +383,9 @@ data class ContactDetail(
     val gender: Int = 0,
     val age: Int = 0,
     val qid: String = "",
+    /** 群成员资料（仅群聊场景填充）：入群时间（毫秒）、最近发言时间（毫秒）、生日 yyyy-M-d、空间 uin。 */
+    val joinTime: Long = 0L,
+    val lastSpeakTime: Long = 0L,
+    val birthday: String = "",
+    val qzone: String = "",
 )
