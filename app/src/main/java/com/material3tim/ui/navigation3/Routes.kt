@@ -101,6 +101,17 @@ sealed interface Route : NavKey, Parcelable {
 
     @Parcelize
     @Serializable
+    data class ChatImageEntry(
+        val imagePath: String,
+        val chatId: String = "",
+        val msgId: Long = 0L,
+        val elementId: Long = 0L,
+        val messageId: String = "",
+        val partIndex: Int = -1,
+    ) : Parcelable
+
+    @Parcelize
+    @Serializable
     data class ChatImage(
         val imagePath: String,
         /** 会话 id（宿主取原图用；空=示例/无原图回退）。 */
@@ -109,6 +120,9 @@ sealed interface Route : NavKey, Parcelable {
         val msgId: Long = 0L,
         /** 图片元素 elementId（0=未知/示例数据）。 */
         val elementId: Long = 0L,
+        /** 同一发送者连续图片查看列表（空=单张查看）。 */
+        val gallery: List<ChatImageEntry> = emptyList(),
+        val initialIndex: Int = 0,
     ) : Route
 
     @Parcelize

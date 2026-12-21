@@ -50,12 +50,24 @@ data class ChatCustomizationState(
     val senderNameStyleEnabled: Boolean = false,
     val senderNameBold: Boolean = false,
     val senderNameScale: Float = 1f,
+    /** 自定义发送者昵称颜色（0 = 跟随主题）。 */
+    val senderNameColor: Int = 0,
     /** 消息正文大小与粗细。 */
     val messageTextStyleEnabled: Boolean = false,
     val messageTextBold: Boolean = false,
     val messageTextScale: Float = 1f,
     /** 管理员 / 群主头衔着色：管理员绿色、群主金色。 */
     val roleBadgeColored: Boolean = true,
+    /** 同一发送者连续图片支持左右滑动查看上一张/下一张。 */
+    val imageGallerySwipe: Boolean = true,
+    /** 双击头像戳一戳。 */
+    val pokeAvatarDoubleTap: Boolean = true,
+    /** 显示戳一戳灰字。 */
+    val showPokeGrayText: Boolean = true,
+    /** 撤回自己消息后把原文本放回输入框继续编辑。 */
+    val recallReedit: Boolean = true,
+    /** 防撤回消息：保留原消息，点击「已撤回」可回到原消息。 */
+    val antiRecall: Boolean = true,
     /** 自定义消息长按菜单内容：hiddenMenuActions 存被关闭的动作名。 */
     val messageMenuCustomEnabled: Boolean = false,
     val hiddenMenuActions: Set<String> = emptySet(),
@@ -85,6 +97,12 @@ object ChatCustomizationStore {
     private const val KEY_SENDER_NAME_STYLE_ENABLED = "chat_custom_sender_name_style_enabled"
     private const val KEY_SENDER_NAME_BOLD = "chat_custom_sender_name_bold"
     private const val KEY_SENDER_NAME_SCALE = "chat_custom_sender_name_scale"
+    private const val KEY_SENDER_NAME_COLOR = "chat_custom_sender_name_color"
+    private const val KEY_IMAGE_GALLERY_SWIPE = "chat_custom_image_gallery_swipe"
+    private const val KEY_POKE_AVATAR_DOUBLE_TAP = "chat_custom_poke_avatar_double_tap"
+    private const val KEY_SHOW_POKE_GRAY_TEXT = "chat_custom_show_poke_gray_text"
+    private const val KEY_RECALL_REEDIT = "chat_custom_recall_reedit"
+    private const val KEY_ANTI_RECALL = "chat_custom_anti_recall"
     private const val KEY_MESSAGE_TEXT_STYLE_ENABLED = "chat_custom_message_text_style_enabled"
     private const val KEY_MESSAGE_TEXT_BOLD = "chat_custom_message_text_bold"
     private const val KEY_MESSAGE_TEXT_SCALE = "chat_custom_message_text_scale"
@@ -123,10 +141,16 @@ object ChatCustomizationStore {
             senderNameStyleEnabled = p.getBoolean(KEY_SENDER_NAME_STYLE_ENABLED, false),
             senderNameBold = p.getBoolean(KEY_SENDER_NAME_BOLD, false),
             senderNameScale = p.getFloat(KEY_SENDER_NAME_SCALE, 1f).coerceIn(0.8f, 1.6f),
+            senderNameColor = p.getInt(KEY_SENDER_NAME_COLOR, 0),
             messageTextStyleEnabled = p.getBoolean(KEY_MESSAGE_TEXT_STYLE_ENABLED, false),
             messageTextBold = p.getBoolean(KEY_MESSAGE_TEXT_BOLD, false),
             messageTextScale = p.getFloat(KEY_MESSAGE_TEXT_SCALE, 1f).coerceIn(0.8f, 1.5f),
             roleBadgeColored = p.getBoolean(KEY_ROLE_BADGE_COLORED, true),
+            imageGallerySwipe = p.getBoolean(KEY_IMAGE_GALLERY_SWIPE, true),
+            pokeAvatarDoubleTap = p.getBoolean(KEY_POKE_AVATAR_DOUBLE_TAP, true),
+            showPokeGrayText = p.getBoolean(KEY_SHOW_POKE_GRAY_TEXT, true),
+            recallReedit = p.getBoolean(KEY_RECALL_REEDIT, true),
+            antiRecall = p.getBoolean(KEY_ANTI_RECALL, true),
             messageMenuCustomEnabled = p.getBoolean(KEY_MESSAGE_MENU_CUSTOM_ENABLED, false),
             hiddenMenuActions = p.getStringSet(KEY_HIDDEN_MENU_ACTIONS, null)?.toSet() ?: emptySet(),
         )
@@ -170,6 +194,13 @@ object ChatCustomizationStore {
     fun setSenderNameBold(value: Boolean) = update { putBoolean(KEY_SENDER_NAME_BOLD, value) }
     fun setSenderNameScale(value: Float) =
         update { putFloat(KEY_SENDER_NAME_SCALE, value.coerceIn(0.8f, 1.6f)) }
+    fun setSenderNameColor(value: Int) = update { putInt(KEY_SENDER_NAME_COLOR, value) }
+    fun setImageGallerySwipe(value: Boolean) = update { putBoolean(KEY_IMAGE_GALLERY_SWIPE, value) }
+    fun setPokeAvatarDoubleTap(value: Boolean) =
+        update { putBoolean(KEY_POKE_AVATAR_DOUBLE_TAP, value) }
+    fun setShowPokeGrayText(value: Boolean) = update { putBoolean(KEY_SHOW_POKE_GRAY_TEXT, value) }
+    fun setRecallReedit(value: Boolean) = update { putBoolean(KEY_RECALL_REEDIT, value) }
+    fun setAntiRecall(value: Boolean) = update { putBoolean(KEY_ANTI_RECALL, value) }
     fun setMessageTextStyleEnabled(value: Boolean) =
         update { putBoolean(KEY_MESSAGE_TEXT_STYLE_ENABLED, value) }
     fun setMessageTextBold(value: Boolean) = update { putBoolean(KEY_MESSAGE_TEXT_BOLD, value) }

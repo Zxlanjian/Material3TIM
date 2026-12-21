@@ -40,6 +40,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -77,6 +80,7 @@ import com.material3tim.data.source.AppDataSources
 import com.material3tim.data.source.AtTarget
 import com.material3tim.data.source.DataUpdate
 import com.material3tim.data.source.LiveEvents
+import com.material3tim.data.source.MessageEvent
 import com.material3tim.ui.component.ime.ChatImeController
 import com.material3tim.ui.component.VoicePlaybackController
 import com.material3tim.ui.screen.chat.ChatAttachAction
@@ -471,9 +475,29 @@ private fun ChatDetailContent(
     var initialMessagesLoaded by remember(chat.id) { mutableStateOf(false) }
     var isLoadingOlder by remember(chat.id) { mutableStateOf(false) }
     var hasMoreOlder by remember(chat.id) { mutableStateOf(true) }
-    val messages = remember(baseMessages, localMessages, olderMessages) {
-        mergeHistoryMessages(olderMessages, baseMessages + localMessages)
+    val chatCustomization by ChatCustomizationStore.state.collectAsState()
+    val recalledOriginals = remember(chat.id) { mutableStateMapOf<Long, ChatMessage>() }
+    var lastRecalledOriginalId by remember(chat.id) { mutableLongStateOf(0L) }
+    val recalledSnapshot = recalledOriginals.values.toList()
+    val messages = remember(
+        baseMessages,
+        localMessages,
+        olderMessages,
+        recalledSnapshot,
+        chatCustomization.antiRecall,
+    ) {
+        val merged = mergeHistoryMessages(olderMessages, baseMessages + localMessages)
+        if (chatCustomization.antiRecall && recalledSnapshot.isNotEmpty()) {
+            val existingIds = merged.map { it.chatRecordMsgId }.toSet()
+            val extras = recalledSnapshot.filter {
+                it.chatRecordMsgId != 0L && it.chatRecordMsgId !in existingIds
+            }
+            if (extras.isEmpty()) merged else mergeHistoryMessages(extras, merged)
+        } else {
+            merged
+        }
     }
+    val latestMessagesForRecall = rememberUpdatedState(messages)
 
     fun refreshNewerGap(older: List<ChatMessage>) {
         val oldMaxSeq = older.mapNotNull { it.seq.takeIf { seq -> seq > 0L } }.maxOrNull() ?: 0L
@@ -719,7 +743,6 @@ private fun ChatDetailContent(
     }
     val plusOneUnavailableLabel = stringResource(R.string.chat_plus_one_unavailable)
     val plusOneFailedLabel = stringResource(R.string.chat_plus_one_failed)
-    val chatCustomization by ChatCustomizationStore.state.collectAsState()
     val showToast: (String) -> Unit = { text ->
         android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
     }
@@ -908,7 +931,24 @@ private fun ChatDetailContent(
         LiveEvents.messageEvents
             .filter { it.chatId == null || it.chatId == chat.id }
             .conflate()
-            .collect {
+            .collect { event ->
+                // 防撤回：收到撤回事件时先把当前消息快照到内存，刷新后重新插回列表。
+                if (event.kind == MessageEvent.Kind.RECALL) {
+                    val ids = event.msgIds.toSet()
+                    val nowMessages = latestMessagesForRecall.value
+                    val hit = if (ids.isNotEmpty()) {
+                        nowMessages.filter { it.chatRecordMsgId in ids || it.msgId in ids }
+                    } else {
+                        emptyList()
+                    }
+                    hit.filterNot { it.isMe }.forEach { original ->
+                        val key = original.chatRecordMsgId.takeIf { it != 0L } ?: original.msgId
+                        if (key != 0L) {
+                            recalledOriginals[key] = original.copy(isRecalled = true)
+                            lastRecalledOriginalId = key
+                        }
+                    }
+                }
                 // 滚动中不整页替换消息列表（会触发大量重组/掉帧）；停止滚动后补一次。
                 if (chatListScrollState.isScrolling) {
                     pendingLiveReload.value = true
@@ -1405,6 +1445,10 @@ private fun ChatDetailContent(
                 android.widget.Toast.LENGTH_SHORT,
             ).show()
         } else {
+            val reeditText = message.content.ifBlank {
+                message.parts.filter { it.kind == ChatPartKind.TEXT }
+                    .joinToString("") { it.text }
+            }
             scope.launch {
                 val ok = withContext(Dispatchers.IO) {
                     AppDataSources.messageSource?.recallMessage(chat.id, msgId) ?: false
@@ -1417,6 +1461,11 @@ private fun ChatDetailContent(
                     android.widget.Toast.LENGTH_SHORT,
                 ).show()
                 if (ok) {
+                    // 撤回后重新编辑：把原文本放回输入框。
+                    if (chatCustomization.recallReedit && reeditText.isNotBlank()) {
+                        composer.onTextChange(reeditText)
+                        runCatching { imeController.requestShow("recall-reedit") }
+                    }
                     // 内核撤回后稍等再刷新，确保消息列表反映「已撤回」状态（500→250ms）。
                     delay(250)
                     val reloaded = withContext(Dispatchers.IO) {
@@ -1429,6 +1478,53 @@ private fun ChatDetailContent(
                     withContext(Dispatchers.IO) {
                         com.material3tim.data.repository.LiveChats.refresh()
                     }
+                }
+            }
+        }
+    }
+    // 双击头像戳一戳
+    val onPokeAvatar: (ChatMessage) -> Unit = { target ->
+        if (!target.isMe && target.senderUid.isNotBlank()) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    AppDataSources.messageSource?.sendPoke(chat.id) ?: false
+                }
+                if (ok) {
+                    val now = System.currentTimeMillis()
+                    val optimisticId = "local_poke_$now"
+                    localMessages = localMessages + ChatMessage(
+                        id = optimisticId,
+                        chatId = chat.id,
+                        senderName = "我",
+                        senderSeed = 0,
+                        isMe = true,
+                        type = ChatMessageType.SYSTEM,
+                        content = "你戳了戳对方",
+                        timeLabel = java.text.SimpleDateFormat(
+                            "HH:mm",
+                            java.util.Locale.getDefault(),
+                        ).format(java.util.Date(now)),
+                        timestampMs = now,
+                        isPoke = true,
+                        pokeAction = "戳了戳",
+                    )
+                    delay(350)
+                    val reloaded = withContext(Dispatchers.IO) {
+                        AppDataSources.messageSource?.loadMessages(chat.id)
+                    }
+                    if (reloaded != null) {
+                        applyReloadedMessages(reloaded)
+                        localMessages = localMessages.filterNot { it.id.startsWith("local_poke_") }
+                    }
+                    withContext(Dispatchers.IO) {
+                        com.material3tim.data.repository.LiveChats.refresh()
+                    }
+                } else {
+                    android.widget.Toast.makeText(
+                        context,
+                        context.getString(R.string.custom_poke_failed),
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
                 }
             }
         }
@@ -2106,10 +2202,39 @@ private fun ChatDetailContent(
                 composer.clearText()
             }
         }
+        val onRecalledTipClick: () -> Unit = {
+            val targetId = lastRecalledOriginalId.takeIf { it != 0L }
+                ?: recalledOriginals.keys.lastOrNull()
+            val target = targetId?.let { recalledOriginals[it] }
+            val index = target?.let { t -> messages.indexOfFirst { it.id == t.id } } ?: -1
+            if (target == null || index < 0) {
+                android.widget.Toast.makeText(
+                    context,
+                    context.getString(R.string.custom_recalled_origin_missing),
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            } else {
+                scope.launch { chatListLazyState.animateScrollToItem(index) }
+            }
+        }
         CompositionLocalProvider(
             LocalChatListScrollState provides chatListScrollState,
             LocalChatDataLineKind provides chat.dataLineKind,
             LocalChatCustomization provides chatCustomization,
+            LocalAvatarPokeAction provides onPokeAvatar,
+            LocalRecalledTipClick provides onRecalledTipClick,
+            LocalChatImageLauncher provides remember(messages, chatCustomization.imageGallerySwipe) {
+                { message, partIndex ->
+                    navigator.push(
+                        buildChatImageRoute(
+                            messages = messages,
+                            target = message,
+                            targetPartIndex = partIndex,
+                            enableGallery = chatCustomization.imageGallerySwipe,
+                        )
+                    )
+                }
+            },
             com.material3tim.ui.component.markdown.LocalMarkdownInlineCmd provides onInlineCmd,
         ) {
         when (LocalUiMode.current) {
@@ -2150,7 +2275,7 @@ private fun ChatDetailContent(
             failedMessageIds = failedLocalMessageIds,
             // 点感叹号只是打开确认弹窗，真正重发在弹窗确认后执行。
             onRetryFailedMessage = { message -> retryMessage = message },
-            showPlusOne = showDoubleTapPlusOne,
+            showPlusOne = false,
             showTopBarAvatar = showChatTopBarAvatar,
             allowImeDrag = allowImeDrag,
             onDeleteMessage = onDeleteMessage,
@@ -2215,7 +2340,7 @@ private fun ChatDetailContent(
             failedMessageIds = failedLocalMessageIds,
             // 点感叹号只是打开确认弹窗，真正重发在弹窗确认后执行。
             onRetryFailedMessage = { message -> retryMessage = message },
-            showPlusOne = showDoubleTapPlusOne,
+            showPlusOne = false,
             showTopBarAvatar = showChatTopBarAvatar,
             allowImeDrag = allowImeDrag,
             onDeleteMessage = onDeleteMessage,

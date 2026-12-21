@@ -17,6 +17,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +42,10 @@ import com.material3tim.ui.component.material.OffsetAnchoredExpressiveMenu
 import com.material3tim.ui.component.miuix.glass.GlassMenuEntry
 import com.material3tim.ui.component.miuix.glass.LocalGlassMenu
 import com.material3tim.ui.component.miuix.glass.LocalPageBackdrop
+import android.os.SystemClock
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
@@ -55,6 +61,10 @@ internal enum class AvatarMenuAction(val label: String, val icon: ImageVector) {
 internal val LocalAvatarMenuAction =
     compositionLocalOf<((AvatarMenuAction, ChatMessage) -> Unit)?> { null }
 
+/** 双击头像触发戳一戳（由 ChatDetailScreen 提供）。 */
+internal val LocalAvatarPokeAction =
+    compositionLocalOf<((ChatMessage) -> Unit)?> { null }
+
 /**
  * 头像长按菜单宿主：在头像上检测长按，弹出「发送消息 / @ / 查看资料」。
  * - M3E：Expressive 下拉锚定在长按位置；
@@ -66,11 +76,12 @@ internal fun ChatAvatarMenuHost(
     message: ChatMessage,
     canMention: Boolean,
     modifier: Modifier = Modifier,
+    onAvatarClick: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val onAction = LocalAvatarMenuAction.current
     // 系统消息 / 无发送者 uid 的消息：不提供头像菜单。
-    if (onAction == null || message.senderUid.isBlank() ||
+    if ((onAction == null && onAvatarClick == null) || message.senderUid.isBlank() ||
         message.type == com.material3tim.data.model.ChatMessageType.SYSTEM
     ) {
         content()
@@ -82,6 +93,12 @@ internal fun ChatAvatarMenuHost(
     val menuAnchor = rememberGlassPopupAnchor()
     val haptic = LocalHapticFeedback.current
     val viewConfiguration = LocalViewConfiguration.current
+    val custom = LocalChatCustomization.current
+    val pokeAction = LocalAvatarPokeAction.current
+    val canPoke = custom.pokeAvatarDoubleTap && pokeAction != null && !message.isMe
+    val scope = rememberCoroutineScope()
+    val latestOnAvatarClick by rememberUpdatedState(onAvatarClick)
+    val latestOnPoke by rememberUpdatedState(if (canPoke) pokeAction else null)
     val actions = remember(message.id, canMention) {
         buildList {
             if (!message.isMe) {
@@ -92,7 +109,10 @@ internal fun ChatAvatarMenuHost(
         }
     }
     Box(
-        modifier = modifier.pointerInput(message.id, canMention) {
+        modifier = modifier.pointerInput(message.id, canMention, canPoke) {
+            var lastTapUptime = 0L
+            var lastTapPos = Offset.Zero
+            var pendingSingleTap: Job? = null
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 var movedBeyondSlop = false
@@ -113,6 +133,8 @@ internal fun ChatAvatarMenuHost(
                     true
                 } != null
                 if (!releasedBeforeLongPress && !movedBeyondSlop) {
+                    pendingSingleTap?.cancel()
+                    pendingSingleTap = null
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     pressPosition = down.position
                     pressOffset = IntOffset(
@@ -124,6 +146,33 @@ internal fun ChatAvatarMenuHost(
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         event.changes.forEach { it.consume() }
                         if (event.changes.none { it.pressed }) break
+                    }
+                } else if (releasedBeforeLongPress && !movedBeyondSlop) {
+                    if (canPoke) {
+                        val now = SystemClock.uptimeMillis()
+                        val isDoubleTap = lastTapUptime != 0L &&
+                            now - lastTapUptime <= viewConfiguration.doubleTapTimeoutMillis &&
+                            (down.position - lastTapPos).getDistance() <= viewConfiguration.touchSlop * 2
+                        if (isDoubleTap) {
+                            pendingSingleTap?.cancel()
+                            pendingSingleTap = null
+                            lastTapUptime = 0L
+                            haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                            latestOnPoke?.invoke(message)
+                        } else {
+                            lastTapUptime = now
+                            lastTapPos = down.position
+                            pendingSingleTap?.cancel()
+                            pendingSingleTap = scope.launch {
+                                delay(viewConfiguration.doubleTapTimeoutMillis.toLong())
+                                if (lastTapUptime == now) {
+                                    lastTapUptime = 0L
+                                    latestOnAvatarClick?.invoke()
+                                }
+                            }
+                        }
+                    } else {
+                        latestOnAvatarClick?.invoke()
                     }
                 }
             }
@@ -143,7 +192,7 @@ internal fun ChatAvatarMenuHost(
                 show = show,
                 anchor = menuAnchor,
                 onDismiss = { show = false },
-                onAction = { show = false; onAction(it, message) },
+                onAction = { show = false; onAction?.invoke(it, message) },
             )
             UiMode.Material -> MaterialAvatarMenu(
                 message = message,
@@ -151,7 +200,7 @@ internal fun ChatAvatarMenuHost(
                 show = show,
                 pressOffset = pressOffset,
                 onDismiss = { show = false },
-                onAction = { show = false; onAction(it, message) },
+                onAction = { show = false; onAction?.invoke(it, message) },
             )
         }
     }

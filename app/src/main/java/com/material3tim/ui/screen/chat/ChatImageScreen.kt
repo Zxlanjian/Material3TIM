@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -33,14 +35,18 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,7 +55,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -59,11 +64,13 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.material3tim.R
 import com.material3tim.data.source.AppDataSources
 import com.material3tim.ui.component.AnimatedOrStaticImage
 import com.material3tim.ui.navigation3.LocalNavigator
+import com.material3tim.ui.navigation3.Route
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -77,10 +84,10 @@ private const val ViewerMaxDecodePixels = 12_000_000L
 private const val ViewerHardMaxDecodePixels = 20_000_000L
 
 /**
- * 图片详情页（M3E 悬浮顶栏）：
- * - 先显示气泡里的缩略图（立即有画面），宿主且有 id 时后台加载原图，返回后切换（小 loading、不闪黑）；
- * - 长图按「不低于屏幕像素密度 + 像素预算」解码，Fit 完整显示，可双指放大看细节；
- * - 双指缩放 / 拖动、双击放大（再次双击还原）、单击显隐顶栏；缩放/双击不会误触顶栏显隐。
+ * 图片详情页：单张或同发送者多图 Pager。
+ * - 先显示气泡里的缩略图（立即有画面），宿主且有 id 时后台加载原图，返回后切换；
+ * - 左右滑动切换上一张/下一张（仅未放大时启用 Pager，放大后单指拖动图片）；
+ * - 双指缩放 / 拖动、双击放大（再次双击还原）、单击显隐顶栏。
  */
 @Composable
 fun ChatImageScreen(
@@ -88,25 +95,26 @@ fun ChatImageScreen(
     chatId: String = "",
     msgId: Long = 0L,
     elementId: Long = 0L,
+    gallery: List<Route.ChatImageEntry> = emptyList(),
+    initialIndex: Int = 0,
 ) {
     val navigator = LocalNavigator.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var chromeVisible by remember { mutableStateOf(true) }
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
     var saving by remember { mutableStateOf(false) }
-
-    // 原图加载状态：originalPath 供「保存」使用；静态图用解码后的 bitmap 显示，动图交回 AnimatedOrStaticImage。
-    var originalPath by remember(imagePath, chatId, msgId, elementId) { mutableStateOf<String?>(null) }
-    var originalBitmap by remember(imagePath, chatId, msgId, elementId) {
-        mutableStateOf<ImageBitmap?>(null)
+    val pages = remember(imagePath, chatId, msgId, elementId, gallery) {
+        gallery.ifEmpty {
+            listOf(Route.ChatImageEntry(imagePath = imagePath, chatId = chatId, msgId = msgId, elementId = elementId))
+        }
     }
-    var originalAnimatedPath by remember(imagePath, chatId, msgId, elementId) {
-        mutableStateOf<String?>(null)
-    }
-    var originalLoading by remember(imagePath, chatId, msgId, elementId) { mutableStateOf(false) }
-
+    val pagerState = rememberPagerState(
+        initialPage = initialIndex.coerceIn(0, pages.lastIndex.coerceAtLeast(0)),
+        pageCount = { pages.size },
+    )
+    val originalPaths = remember { mutableStateMapOf<Int, String>() }
+    var zoomed by remember { mutableStateOf(false) }
+    var resetToken by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val screenWidthPx = with(density) {
         LocalConfiguration.current.screenWidthDp.dp.roundToPx()
@@ -118,166 +126,36 @@ fun ChatImageScreen(
             chromeVisible = false
         }
     }
-
-    // 宿主 + 有 msgId/elementId 时后台拉原图；失败静默保持缩略图。
-    LaunchedEffect(imagePath, chatId, msgId, elementId) {
-        if (AppDataSources.messageSource == null) return@LaunchedEffect
-        if (chatId.isBlank() || msgId == 0L || elementId == 0L) return@LaunchedEffect
-        originalLoading = true
-        val loadedPath = withContext(Dispatchers.IO) {
-            runCatching {
-                AppDataSources.messageSource?.loadChatImageOriginal(chatId, msgId, elementId)
-            }.getOrNull()
-        }
-        if (!loadedPath.isNullOrBlank() && File(loadedPath).isFile) {
-            if (withContext(Dispatchers.IO) { isAnimatedImageFile(loadedPath) }) {
-                // 动图：继续用 AnimatedOrStaticImage（ImageDecoder 播放），不降级成静态帧。
-                originalAnimatedPath = loadedPath
-                originalPath = loadedPath
-            } else {
-                val bitmap = withContext(Dispatchers.IO) {
-                    decodeViewerBitmap(loadedPath, screenWidthPx)
-                }
-                if (bitmap != null) {
-                    originalBitmap = bitmap
-                    originalPath = loadedPath
-                }
-            }
-        }
-        originalLoading = false
+    LaunchedEffect(pagerState.currentPage) {
+        zoomed = false
+        resetToken++
+        chromeVisible = true
     }
 
-    // 切换原图时重置缩放/位移（沿用缩略图的缩放会看起来跳一下）；不闪黑，新图直接顶上。
-    LaunchedEffect(originalBitmap, originalAnimatedPath) {
-        if (originalBitmap != null || originalAnimatedPath != null) {
-            scale = 1f
-            offset = Offset.Zero
-        }
-    }
-
-    val savePath = originalPath ?: imagePath
-    val imageModifier = Modifier
-        .fillMaxSize()
-        .pointerInput(imagePath) {
-            var lastTapUptime = 0L
-            var lastTapPos = Offset.Zero
-            var pendingSingleTap: Job? = null
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                var moved = false
-                var maxPointerCount = 1
-                var totalPan = Offset.Zero
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val pressed = event.changes.filter { it.pressed }
-                    val zoom = event.calculateZoom()
-                    val pan = event.calculatePan()
-                    maxPointerCount = maxOf(maxPointerCount, pressed.size)
-                    totalPan += pan
-                    if (maxPointerCount > 1 || totalPan.getDistance() > 8f) moved = true
-                    // 每一帧都应用位移/缩放：保证放大后拖动严格 1:1 跟随手指。
-                    val newScale = (scale * zoom).coerceIn(1f, 6f)
-                    if (newScale <= 1.02f) {
-                        scale = 1f
-                        offset = Offset.Zero
-                    } else {
-                        scale = newScale
-                        val maxX = size.width * (scale - 1f) / 2f
-                        val maxY = size.height * (scale - 1f) / 2f
-                        offset = Offset(
-                            x = (offset.x + pan.x).coerceIn(-maxX, maxX),
-                            y = (offset.y + pan.y).coerceIn(-maxY, maxY),
-                        )
-                    }
-                    if (moved) {
-                        event.changes.forEach {
-                            if (it.positionChanged()) it.consume()
-                        }
-                    }
-                    if (pressed.isEmpty()) break
-                }
-                if (!moved) {
-                    val now = System.currentTimeMillis()
-                    val tapPos = down.position
-                    val isDoubleTap = now - lastTapUptime < 320L &&
-                        (tapPos - lastTapPos).getDistance() < 100f
-                    if (isDoubleTap) {
-                        pendingSingleTap?.cancel()
-                        pendingSingleTap = null
-                        lastTapUptime = 0L
-                        if (scale > 1.2f) {
-                            scale = 1f
-                            offset = Offset.Zero
-                        } else {
-                            scale = 2.6f
-                            offset = Offset(
-                                x = (scale - 1f) * (size.width / 2f - tapPos.x),
-                                y = (scale - 1f) * (size.height / 2f - tapPos.y),
-                            )
-                        }
-                        chromeVisible = true
-                    } else {
-                        lastTapUptime = now
-                        lastTapPos = tapPos
-                        val expected = now
-                        pendingSingleTap?.cancel()
-                        pendingSingleTap = scope.launch {
-                            delay(320L)
-                            if (lastTapUptime == expected) {
-                                chromeVisible = !chromeVisible
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .graphicsLayer(
-            scaleX = scale,
-            scaleY = scale,
-            translationX = offset.x,
-            translationY = offset.y,
-        )
+    val currentEntry = pages.getOrNull(pagerState.currentPage)
+    val savePath = originalPaths[pagerState.currentPage] ?: currentEntry?.imagePath ?: imagePath
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black),
     ) {
-        val original = originalBitmap
-        val animatedOriginal = originalAnimatedPath
-        if (original != null && animatedOriginal == null) {
-            Image(
-                bitmap = original,
-                contentDescription = stringResource(R.string.chat_image_message),
-                contentScale = ContentScale.Fit,
-                modifier = imageModifier,
-            )
-        } else {
-            AnimatedOrStaticImage(
-                path = animatedOriginal ?: imagePath,
-                contentDescription = stringResource(R.string.chat_image_message),
-                contentScale = ContentScale.Fit,
-                modifier = imageModifier,
-                // 查看器需要清晰原图，单独放宽解码上限。
-                maxDimension = 2048,
-            )
-        }
-
-        // 原图加载中的小指示：底部右侧，不遮挡整图。
-        if (originalLoading) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 20.dp, bottom = 28.dp)
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.4f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator(
-                    color = Color.White,
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(16.dp),
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize(),
+            userScrollEnabled = !zoomed,
+            beyondViewportPageCount = 1,
+        ) { pageIndex ->
+            val entry = pages[pageIndex]
+            key(entry.messageId, entry.partIndex, entry.elementId, entry.imagePath) {
+                ChatImagePage(
+                    entry = entry,
+                    screenWidthPx = screenWidthPx,
+                    resetToken = resetToken,
+                    onOriginalPathLoaded = { path -> originalPaths[pageIndex] = path },
+                    onZoomChange = { isZoomed -> if (pages.getOrNull(pagerState.currentPage) === entry) zoomed = isZoomed },
+                    onToggleChrome = { chromeVisible = !chromeVisible },
+                    onShowChrome = { chromeVisible = true },
                 )
             }
         }
@@ -314,7 +192,16 @@ fun ChatImageScreen(
                         tint = Color.White,
                     )
                 }
-                Spacer(Modifier.weight(1f))
+                if (pages.size > 1) {
+                    Text(
+                        text = "${pagerState.currentPage + 1} / ${pages.size}",
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
                 IconButton(
                     onClick = {
                         if (!saving && File(savePath).isFile) {
@@ -360,6 +247,208 @@ fun ChatImageScreen(
     }
 }
 
+@Composable
+private fun ChatImagePage(
+    entry: Route.ChatImageEntry,
+    screenWidthPx: Int,
+    resetToken: Int,
+    onOriginalPathLoaded: (String) -> Unit,
+    onZoomChange: (Boolean) -> Unit,
+    onToggleChrome: () -> Unit,
+    onShowChrome: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var scale by remember(entry.imagePath, entry.chatId, entry.msgId, entry.elementId) {
+        mutableFloatStateOf(1f)
+    }
+    var offset by remember(entry.imagePath, entry.chatId, entry.msgId, entry.elementId) {
+        mutableStateOf(Offset.Zero)
+    }
+    var originalPath by remember(entry.imagePath, entry.chatId, entry.msgId, entry.elementId) {
+        mutableStateOf<String?>(null)
+    }
+    var originalBitmap by remember(entry.imagePath, entry.chatId, entry.msgId, entry.elementId) {
+        mutableStateOf<ImageBitmap?>(null)
+    }
+    var originalAnimatedPath by remember(entry.imagePath, entry.chatId, entry.msgId, entry.elementId) {
+        mutableStateOf<String?>(null)
+    }
+    var originalLoading by remember(entry.imagePath, entry.chatId, entry.msgId, entry.elementId) {
+        mutableStateOf(false)
+    }
+    val latestOnZoomChange by rememberUpdatedState(onZoomChange)
+    val latestOnToggleChrome by rememberUpdatedState(onToggleChrome)
+    val latestOnShowChrome by rememberUpdatedState(onShowChrome)
+    val latestOnOriginalLoaded by rememberUpdatedState(onOriginalPathLoaded)
+
+    LaunchedEffect(resetToken) {
+        scale = 1f
+        offset = Offset.Zero
+        latestOnZoomChange(false)
+    }
+    LaunchedEffect(originalBitmap, originalAnimatedPath) {
+        if (originalBitmap != null || originalAnimatedPath != null) {
+            scale = 1f
+            offset = Offset.Zero
+            latestOnZoomChange(false)
+        }
+    }
+    LaunchedEffect(entry.imagePath, entry.chatId, entry.msgId, entry.elementId) {
+        if (AppDataSources.messageSource == null) return@LaunchedEffect
+        if (entry.chatId.isBlank() || entry.msgId == 0L || entry.elementId == 0L) return@LaunchedEffect
+        originalLoading = true
+        val loadedPath = withContext(Dispatchers.IO) {
+            runCatching {
+                AppDataSources.messageSource?.loadChatImageOriginal(
+                    entry.chatId,
+                    entry.msgId,
+                    entry.elementId,
+                )
+            }.getOrNull()
+        }
+        if (!loadedPath.isNullOrBlank() && File(loadedPath).isFile) {
+            if (withContext(Dispatchers.IO) { isAnimatedImageFile(loadedPath) }) {
+                originalAnimatedPath = loadedPath
+                originalPath = loadedPath
+                latestOnOriginalLoaded(loadedPath)
+            } else {
+                val bitmap = withContext(Dispatchers.IO) {
+                    decodeViewerBitmap(loadedPath, screenWidthPx)
+                }
+                if (bitmap != null) {
+                    originalBitmap = bitmap
+                    originalPath = loadedPath
+                    latestOnOriginalLoaded(loadedPath)
+                }
+            }
+        }
+        originalLoading = false
+    }
+
+    val imageModifier = Modifier
+        .fillMaxSize()
+        .pointerInput(entry.imagePath) {
+            var lastTapUptime = 0L
+            var lastTapPos = Offset.Zero
+            var pendingSingleTap: Job? = null
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                var moved = false
+                var maxPointerCount = 1
+                var totalPan = Offset.Zero
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val pressed = event.changes.filter { it.pressed }
+                    val zoom = event.calculateZoom()
+                    val pan = event.calculatePan()
+                    maxPointerCount = maxOf(maxPointerCount, pressed.size)
+                    totalPan += pan
+                    if (maxPointerCount > 1 || totalPan.getDistance() > 8f) moved = true
+                    val newScale = (scale * zoom).coerceIn(1f, 6f)
+                    if (newScale <= 1.02f) {
+                        scale = 1f
+                        offset = Offset.Zero
+                    } else {
+                        scale = newScale
+                        val maxX = size.width * (scale - 1f) / 2f
+                        val maxY = size.height * (scale - 1f) / 2f
+                        offset = Offset(
+                            x = (offset.x + pan.x).coerceIn(-maxX, maxX),
+                            y = (offset.y + pan.y).coerceIn(-maxY, maxY),
+                        )
+                    }
+                    val zoomActive = maxPointerCount > 1 || scale > 1.02f
+                    latestOnZoomChange(scale > 1.02f)
+                    if (zoomActive) {
+                        event.changes.forEach {
+                            if (it.positionChanged()) it.consume()
+                        }
+                    }
+                    if (pressed.isEmpty()) break
+                }
+                if (!moved) {
+                    val now = System.currentTimeMillis()
+                    val tapPos = down.position
+                    val isDoubleTap = now - lastTapUptime < 320L &&
+                        (tapPos - lastTapPos).getDistance() < 100f
+                    if (isDoubleTap) {
+                        pendingSingleTap?.cancel()
+                        pendingSingleTap = null
+                        lastTapUptime = 0L
+                        if (scale > 1.2f) {
+                            scale = 1f
+                            offset = Offset.Zero
+                            latestOnZoomChange(false)
+                        } else {
+                            scale = 2.6f
+                            offset = Offset(
+                                x = (scale - 1f) * (size.width / 2f - tapPos.x),
+                                y = (scale - 1f) * (size.height / 2f - tapPos.y),
+                            )
+                            latestOnZoomChange(true)
+                        }
+                        latestOnShowChrome()
+                    } else {
+                        lastTapUptime = now
+                        lastTapPos = tapPos
+                        val expected = now
+                        pendingSingleTap?.cancel()
+                        pendingSingleTap = scope.launch {
+                            delay(320L)
+                            if (lastTapUptime == expected) {
+                                latestOnToggleChrome()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .graphicsLayer(
+            scaleX = scale,
+            scaleY = scale,
+            translationX = offset.x,
+            translationY = offset.y,
+        )
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        val original = originalBitmap
+        val animatedOriginal = originalAnimatedPath
+        if (original != null && animatedOriginal == null) {
+            Image(
+                bitmap = original,
+                contentDescription = stringResource(R.string.chat_image_message),
+                contentScale = ContentScale.Fit,
+                modifier = imageModifier,
+            )
+        } else {
+            AnimatedOrStaticImage(
+                path = animatedOriginal ?: entry.imagePath,
+                contentDescription = stringResource(R.string.chat_image_message),
+                contentScale = ContentScale.Fit,
+                modifier = imageModifier,
+                maxDimension = 2048,
+            )
+        }
+        if (originalLoading) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 20.dp, bottom = 28.dp)
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.4f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(
+                    color = Color.White,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
 /**
  * 查看器原图解码：优先保留原始像素密度（宽/高不因长图被过度降采样），
  * 只对超大图按 2 的幂 inSampleSize 降采样到像素预算内，避免 OOM；
@@ -375,7 +464,6 @@ private fun decodeViewerBitmap(path: String, screenWidthPx: Int): ImageBitmap? =
         val sampledHeight = bounds.outHeight / sample
         val pixels = sampledWidth.toLong() * sampledHeight.toLong()
         if (pixels <= ViewerMaxDecodePixels) break
-        // 宽度已达到屏幕像素密度：再降采样会肉眼看糊，只在内存硬上限内继续保留原像素。
         if (sampledWidth <= screenWidthPx && pixels <= ViewerHardMaxDecodePixels) break
         sample *= 2
     }

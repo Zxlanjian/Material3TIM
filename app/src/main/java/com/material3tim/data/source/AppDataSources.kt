@@ -193,6 +193,9 @@ interface MessageSource {
     /** 撤回一条消息（仅自己的消息、时限内）；成功返回 true。阻塞，需在 IO 线程调用。 */
     fun recallMessage(chatId: String, msgId: Long): Boolean = false
 
+    /** 发送戳一戳（TIM 内核 FaceElement pokeType=1）；成功返回 true。阻塞，需在 IO 线程调用。 */
+    fun sendPoke(chatId: String): Boolean = false
+
     /** 转发消息到若干会话；失败返回 false。 */
     fun forwardMessages(srcChatId: String, msgIds: List<Long>, dstChatIds: List<String>): Boolean = false
 

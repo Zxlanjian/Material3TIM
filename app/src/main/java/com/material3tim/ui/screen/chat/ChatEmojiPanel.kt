@@ -437,7 +437,7 @@ internal fun ChatEmojiPanelMaterial(
     val panelHeight = chatEmojiPanelHeight(custom, imeHeight)
     val blurBackdrop = if (custom.panelProgressiveBlur) LocalChatComposerBackdrop.current else null
     val panelColor = if (blurBackdrop != null) {
-        colorScheme.surfaceContainerLow.copy(alpha = 0.82f)
+        colorScheme.surfaceContainerLow.copy(alpha = 0.30f)
     } else {
         colorScheme.surfaceContainerLow
     }
@@ -478,13 +478,17 @@ internal fun ChatEmojiPanelMaterial(
                     tabs = visibleTabs,
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
-                visibleTabs.size == 1 -> Text(
-                    text = stringResource(visibleTabs.first().labelRes),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                )
+                visibleTabs.size == 1 -> Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(visibleTabs.first().labelRes),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onSurface,
+                    )
+                }
                 else -> Text(
                     text = stringResource(R.string.custom_emoji_all_hidden),
                     style = MaterialTheme.typography.bodyMedium,
@@ -824,19 +828,23 @@ private fun StickerTabMaterial(
                 tabs = visibleBottomTabs,
                 modifier = Modifier.padding(horizontal = 12.dp),
             )
-            visibleBottomTabs.size == 1 -> Text(
-                text = stringResource(
-                    if (visibleBottomTabs.first() == STICKER_TAB_FAVORITES) {
-                        R.string.emoji_favorites
-                    } else {
-                        R.string.emoji_all_packs
-                    }
-                ),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-            )
+            visibleBottomTabs.size == 1 -> Box(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(
+                        if (visibleBottomTabs.first() == STICKER_TAB_FAVORITES) {
+                            R.string.emoji_favorites
+                        } else {
+                            R.string.emoji_all_packs
+                        }
+                    ),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
         }
     }
 }
@@ -1299,13 +1307,13 @@ internal fun ChatEmojiPanelMiuix(
         }
     }
 
-    // Phase 2f：面板内玻璃 Tab 的独立采样源。面板是不透明圆角底且位于聊天页的录制层内，
-    // 直接采样页面 backdrop 会把 Tab 自身（上一帧）录进去形成反馈叠亮；这里只录制面板底色。
-    val panelBackdrop = rememberPageBackdrop(LocalEnableBlur.current)
+    // Phase 2f：面板内玻璃 Tab 采样聊天列表 backdrop（面板不在列表录制层内，无自采样）；
+    // 关闭渐进模糊时为 null → 回退普通 Miuix TabRow。
+    val panelBackdrop = if (custom.panelProgressiveBlur) LocalChatComposerBackdrop.current else null
     val panelShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     val panelHeight = chatEmojiPanelHeight(custom, imeHeight)
-    val blurBackdrop = if (custom.panelProgressiveBlur) LocalChatComposerBackdrop.current else null
-    val panelColor = if (blurBackdrop != null) colorScheme.surface.copy(alpha = 0.82f) else colorScheme.surface
+    val blurBackdrop = panelBackdrop
+    val panelColor = if (blurBackdrop != null) colorScheme.surface.copy(alpha = 0.28f) else colorScheme.surface
 
     Box(
         modifier = Modifier
@@ -1325,10 +1333,6 @@ internal fun ChatEmojiPanelMiuix(
             )
             .background(panelColor),
     ) {
-        // 采样源只录制不透明面板底色（不含 Tab 自身），玻璃 Tab 采样时不会采到自己。
-        if (panelBackdrop != null) {
-            Box(Modifier.matchParentSize().layerBackdrop(panelBackdrop))
-        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1364,13 +1368,17 @@ internal fun ChatEmojiPanelMiuix(
                         )
                     }
                 }
-                visibleTabs.size == 1 -> MiuixText(
-                    text = stringResource(visibleTabs.first().labelRes),
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                )
+                visibleTabs.size == 1 -> Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    MiuixText(
+                        text = stringResource(visibleTabs.first().labelRes),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onSurface,
+                    )
+                }
                 else -> MiuixText(
                     text = stringResource(R.string.custom_emoji_all_hidden),
                     fontSize = 14.sp,
@@ -1602,19 +1610,23 @@ private fun StickerTabMiuix(
                     )
                 }
             }
-            visibleBottomTabs.size == 1 -> MiuixText(
-                text = stringResource(
-                    if (visibleBottomTabs.first() == STICKER_TAB_FAVORITES) {
-                        R.string.emoji_favorites
-                    } else {
-                        R.string.emoji_all_packs
-                    }
-                ),
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colorScheme.onSurface,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-            )
+            visibleBottomTabs.size == 1 -> Box(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                MiuixText(
+                    text = stringResource(
+                        if (visibleBottomTabs.first() == STICKER_TAB_FAVORITES) {
+                            R.string.emoji_favorites
+                        } else {
+                            R.string.emoji_all_packs
+                        }
+                    ),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onSurface,
+                )
+            }
         }
     }
 }

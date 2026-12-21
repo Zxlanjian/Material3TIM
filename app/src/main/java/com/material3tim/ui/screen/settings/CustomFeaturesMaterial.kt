@@ -1,8 +1,7 @@
 package com.material3tim.ui.screen.settings
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,19 +17,28 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberSliderState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,6 +54,7 @@ import com.material3tim.data.repository.ChatCustomizationState
 import com.material3tim.data.repository.ChatCustomizationStore
 import com.material3tim.data.repository.formatCustomHexColor
 import com.material3tim.data.repository.parseCustomHexColor
+import com.material3tim.ui.component.material.ExpressiveAlertDialog
 import com.material3tim.ui.component.material.ExpressiveInputDialog
 import com.material3tim.ui.component.material.ExpressiveScaffold
 import com.material3tim.ui.component.material.SegmentedColumn
@@ -60,10 +69,21 @@ import com.material3tim.ui.navigation3.LocalNavigator
 fun CustomFeaturesMaterial(custom: ChatCustomizationState) {
     val navigator = LocalNavigator.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
-    var colorDialogTarget by remember { mutableStateOf(-1) }
-    val myColorHex = if (custom.myBubbleColor == 0) "" else formatCustomHexColor(custom.myBubbleColor)
-    val otherColorHex = if (custom.otherBubbleColor == 0) "" else formatCustomHexColor(custom.otherBubbleColor)
-    val dialogInitial = if (colorDialogTarget == 0) myColorHex else otherColorHex
+    var colorDialogTarget by remember { mutableIntStateOf(-1) }
+    var colorDraftArgb by remember { mutableIntStateOf(0xFF3482FF.toInt()) }
+    var colorDraftHex by remember { mutableStateOf("#3482FF") }
+    var editingSlider by remember { mutableStateOf<CustomSliderKind?>(null) }
+
+    fun openColorDialog(target: Int) {
+        val initial = when (target) {
+            0 -> custom.myBubbleColor.takeIf { it != 0 } ?: 0xFF3482FF.toInt()
+            1 -> custom.otherBubbleColor.takeIf { it != 0 } ?: 0xFFE8E8E8.toInt()
+            else -> custom.senderNameColor.takeIf { it != 0 } ?: 0xFF8A8A8A.toInt()
+        }
+        colorDialogTarget = target
+        colorDraftArgb = initial
+        colorDraftHex = formatCustomHexColor(initial)
+    }
 
     ExpressiveScaffold(
         topBar = {
@@ -165,6 +185,46 @@ fun CustomFeaturesMaterial(custom: ChatCustomizationState) {
                             onCheckedChange = ChatCustomizationStore::setPanelProgressiveBlur,
                         )
                     },
+                    {
+                        SegmentedSwitchItem(
+                            title = stringResource(R.string.custom_image_gallery_swipe),
+                            summary = stringResource(R.string.custom_image_gallery_swipe_summary),
+                            checked = custom.imageGallerySwipe,
+                            onCheckedChange = ChatCustomizationStore::setImageGallerySwipe,
+                        )
+                    },
+                    {
+                        SegmentedSwitchItem(
+                            title = stringResource(R.string.custom_poke_avatar),
+                            summary = stringResource(R.string.custom_poke_avatar_summary),
+                            checked = custom.pokeAvatarDoubleTap,
+                            onCheckedChange = ChatCustomizationStore::setPokeAvatarDoubleTap,
+                        )
+                    },
+                    {
+                        SegmentedSwitchItem(
+                            title = stringResource(R.string.custom_poke_gray_text),
+                            summary = stringResource(R.string.custom_poke_gray_text_summary),
+                            checked = custom.showPokeGrayText,
+                            onCheckedChange = ChatCustomizationStore::setShowPokeGrayText,
+                        )
+                    },
+                    {
+                        SegmentedSwitchItem(
+                            title = stringResource(R.string.custom_recall_reedit),
+                            summary = stringResource(R.string.custom_recall_reedit_summary),
+                            checked = custom.recallReedit,
+                            onCheckedChange = ChatCustomizationStore::setRecallReedit,
+                        )
+                    },
+                    {
+                        SegmentedSwitchItem(
+                            title = stringResource(R.string.custom_anti_recall),
+                            summary = stringResource(R.string.custom_anti_recall_summary),
+                            checked = custom.antiRecall,
+                            onCheckedChange = ChatCustomizationStore::setAntiRecall,
+                        )
+                    },
                 ),
             )
 
@@ -183,11 +243,10 @@ fun CustomFeaturesMaterial(custom: ChatCustomizationState) {
                 ),
             )
             SliderCardMaterial(
-                title = stringResource(R.string.custom_bubble_corner_value),
-                value = custom.bubbleCornerDp,
-                range = 0f..32f,
-                valueText = "${custom.bubbleCornerDp.toInt()}dp",
+                kind = CustomSliderKind.BubbleCorner,
+                custom = custom,
                 onCommit = ChatCustomizationStore::setBubbleCornerDp,
+                onEdit = { editingSlider = CustomSliderKind.BubbleCorner },
             )
             Spacer(Modifier.height(8.dp))
 
@@ -207,14 +266,14 @@ fun CustomFeaturesMaterial(custom: ChatCustomizationState) {
                         ColorEntryItemMaterial(
                             title = stringResource(R.string.custom_my_bubble_color),
                             color = custom.myBubbleColor,
-                            onClick = { colorDialogTarget = 0 },
+                            onClick = { openColorDialog(0) },
                         )
                     },
                     {
                         ColorEntryItemMaterial(
                             title = stringResource(R.string.custom_other_bubble_color),
                             color = custom.otherBubbleColor,
-                            onClick = { colorDialogTarget = 1 },
+                            onClick = { openColorDialog(1) },
                         )
                     },
                 ),
@@ -239,14 +298,20 @@ fun CustomFeaturesMaterial(custom: ChatCustomizationState) {
                             onCheckedChange = ChatCustomizationStore::setSenderNameBold,
                         )
                     },
+                    {
+                        ColorEntryItemMaterial(
+                            title = stringResource(R.string.custom_sender_name_color),
+                            color = custom.senderNameColor,
+                            onClick = { openColorDialog(2) },
+                        )
+                    },
                 ),
             )
             SliderCardMaterial(
-                title = stringResource(R.string.custom_scale_value),
-                value = custom.senderNameScale,
-                range = 0.8f..1.6f,
-                valueText = "%d%%".format((custom.senderNameScale * 100).toInt()),
+                kind = CustomSliderKind.SenderNameScale,
+                custom = custom,
                 onCommit = ChatCustomizationStore::setSenderNameScale,
+                onEdit = { editingSlider = CustomSliderKind.SenderNameScale },
             )
             Spacer(Modifier.height(8.dp))
 
@@ -272,11 +337,10 @@ fun CustomFeaturesMaterial(custom: ChatCustomizationState) {
                 ),
             )
             SliderCardMaterial(
-                title = stringResource(R.string.custom_scale_value),
-                value = custom.messageTextScale,
-                range = 0.8f..1.5f,
-                valueText = "%d%%".format((custom.messageTextScale * 100).toInt()),
+                kind = CustomSliderKind.MessageTextScale,
+                custom = custom,
                 onCommit = ChatCustomizationStore::setMessageTextScale,
+                onEdit = { editingSlider = CustomSliderKind.MessageTextScale },
             )
             Spacer(Modifier.height(8.dp))
 
@@ -295,11 +359,10 @@ fun CustomFeaturesMaterial(custom: ChatCustomizationState) {
                 ),
             )
             SliderCardMaterial(
-                title = stringResource(R.string.custom_emoji_height),
-                value = custom.emojiHeightDp,
-                range = 180f..600f,
-                valueText = "${custom.emojiHeightDp.toInt()}dp",
+                kind = CustomSliderKind.EmojiHeight,
+                custom = custom,
                 onCommit = ChatCustomizationStore::setEmojiHeightDp,
+                onEdit = { editingSlider = CustomSliderKind.EmojiHeight },
             )
             Spacer(Modifier.height(8.dp))
 
@@ -348,15 +411,6 @@ fun CustomFeaturesMaterial(custom: ChatCustomizationState) {
                             summary = stringResource(R.string.custom_message_menu_custom_summary),
                             checked = custom.messageMenuCustomEnabled,
                             onCheckedChange = ChatCustomizationStore::setMessageMenuCustomEnabled,
-                        )
-                    },
-                    {
-                        SegmentedSwitchItem(
-                            title = stringResource(R.string.custom_menu_plus_one),
-                            checked = "PLUS_ONE" !in custom.hiddenMenuActions,
-                            onCheckedChange = { visible ->
-                                ChatCustomizationStore.setMenuActionVisible("PLUS_ONE", visible)
-                            },
                         )
                     },
                     {
@@ -442,23 +496,101 @@ fun CustomFeaturesMaterial(custom: ChatCustomizationState) {
         }
     }
 
-    // 颜色输入弹窗（常驻组合，靠 show 控制显隐）
-    ExpressiveInputDialog(
+    // 颜色选择面板：预览 + hex 输入 + MIUIX 预设色板
+    ExpressiveAlertDialog(
         show = colorDialogTarget >= 0,
-        title = stringResource(R.string.custom_color_dialog_title),
-        initialText = dialogInitial,
-        placeholder = stringResource(R.string.custom_color_dialog_hint),
+        onDismissRequest = { colorDialogTarget = -1 },
+    ) {
+        val dialogTitle = when (colorDialogTarget) {
+            0 -> stringResource(R.string.custom_my_bubble_color)
+            1 -> stringResource(R.string.custom_other_bubble_color)
+            else -> stringResource(R.string.custom_sender_name_color)
+        }
+        Text(text = dialogTitle, style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(10.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(colorDraftArgb)),
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = colorDraftHex,
+            onValueChange = { text ->
+                colorDraftHex = text
+                parseCustomHexColor(text)?.let { colorDraftArgb = it or 0xFF000000.toInt() }
+            },
+            singleLine = true,
+            label = { Text(stringResource(R.string.custom_color_dialog_hint)) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(8.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(CustomColorPresets) { preset ->
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Color(preset))
+                        .clickable {
+                            colorDraftArgb = preset
+                            colorDraftHex = formatCustomHexColor(preset)
+                        },
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TextButton(onClick = { colorDialogTarget = -1 }) {
+                Text(stringResource(R.string.cancel))
+            }
+            TextButton(
+                onClick = {
+                    val parsed = parseCustomHexColor(colorDraftHex)
+                    if (parsed != null) {
+                        val opaque = parsed or 0xFF000000.toInt()
+                        when (colorDialogTarget) {
+                            0 -> ChatCustomizationStore.setMyBubbleColor(opaque)
+                            1 -> ChatCustomizationStore.setOtherBubbleColor(opaque)
+                            2 -> ChatCustomizationStore.setSenderNameColor(opaque)
+                        }
+                    }
+                    colorDialogTarget = -1
+                },
+                enabled = parseCustomHexColor(colorDraftHex) != null,
+            ) {
+                Text(stringResource(R.string.save))
+            }
+        }
+    }
+
+    // 数值输入弹窗（点击滑动条标题/数值打开）
+    val editingKind = editingSlider
+    val sliderTitle = if (editingKind != null) {
+        stringResource(editingKind.titleRes())
+    } else {
+        ""
+    }
+    ExpressiveInputDialog(
+        show = editingKind != null,
+        title = sliderTitle,
+        initialText = editingKind?.editInitialText(custom).orEmpty(),
+        placeholder = stringResource(R.string.custom_slider_edit_hint),
         confirmText = stringResource(R.string.save),
         onConfirm = { text ->
-            val parsed = parseCustomHexColor(text)
-            if (parsed != null) {
-                if (colorDialogTarget == 0) ChatCustomizationStore.setMyBubbleColor(parsed)
-                else ChatCustomizationStore.setOtherBubbleColor(parsed)
+            val kind = editingSlider
+            if (kind != null) {
+                kind.parseEditedValue(text)?.let { kind.applyEditedValue(it) }
             }
-            colorDialogTarget = -1
+            editingSlider = null
         },
-        onDismissRequest = { colorDialogTarget = -1 },
-        confirmEnabled = { parseCustomHexColor(it) != null },
+        onDismissRequest = { editingSlider = null },
+        confirmEnabled = { text -> editingSlider?.parseEditedValue(text) != null },
     )
 }
 
@@ -508,37 +640,42 @@ private fun ColorEntryItemMaterial(
 
 @Composable
 private fun SliderCardMaterial(
-    title: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    valueText: String,
+    kind: CustomSliderKind,
+    custom: ChatCustomizationState,
     onCommit: (Float) -> Unit,
+    onEdit: () -> Unit,
 ) {
-    val sliderState = rememberSliderState(value = value.coerceIn(range.start, range.endInclusive), trackRange = range)
-    TonalCard(modifier = Modifier.padding(bottom = 8.dp)) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = valueText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    val range = kind.range()
+    val value = kind.value(custom).coerceIn(range.start, range.endInclusive)
+    key(value) {
+        val sliderState = rememberSliderState(value = value, trackRange = range)
+        TonalCard(modifier = Modifier.padding(bottom = 8.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onEdit),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(kind.titleRes()),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = kind.displayValue(custom),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Slider(
+                    state = sliderState,
+                    onValueChange = { sliderState.value = it },
+                    onValueChangeFinished = { onCommit(sliderState.value) },
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
-            Slider(
-                state = sliderState,
-                onValueChange = { sliderState.value = it },
-                onValueChangeFinished = { onCommit(sliderState.value) },
-                modifier = Modifier.fillMaxWidth(),
-            )
         }
     }
 }

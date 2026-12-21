@@ -333,6 +333,8 @@ fun M3TimRoot(
                                 chatId = key.chatId,
                                 msgId = key.msgId,
                                 elementId = key.elementId,
+                                gallery = key.gallery,
+                                initialIndex = key.initialIndex,
                             )
                         }
                         entry<Route.ChatVideo>(swipeDismiss = swipeDismiss) { key ->

@@ -5704,6 +5704,80 @@ internal object TimBridge {
      *    参数要传 `arrayListOf(msgId)`。
      * 阻塞，需在 IO 线程调用；code==0 成功，成功后 refreshChatsSoon()。
      */
+    /** 戳一戳类型 → 灰字动作（TIM FaceElement.pokeType）。 */
+    private fun pokeActionText(pokeType: Int, summary: String): String = when (pokeType) {
+        1 -> "戳了戳"
+        2 -> "比了个心"
+        3 -> "点了赞"
+        4 -> "心碎了"
+        5 -> "嗨起来"
+        6 -> "放大招"
+        126 -> summary.ifBlank { "戳了戳" }
+        else -> summary.ifBlank { "戳了戳" }
+    }
+
+    /**
+     * 发送戳一戳：TIM 使用 MsgElement(elementType=6) + FaceElement(pokeType=1, oldVersionStr)。
+     * 通过内核 sendMsg 发出；失败返回 false（不崩溃）。
+     */
+    fun sendPokeMessage(chatId: String): Boolean {
+        if (!isHost || chatId.isBlank()) return false
+        if (!ensureServices()) return false
+        val cl = hostClassLoader() ?: return false
+        return runCatching {
+            val faceClass = Class.forName(
+                "com.tencent.qqnt.kernel.nativeinterface.FaceElement",
+                false,
+                cl,
+            )
+            val face = faceClass.getConstructor().newInstance()
+            fun setStr(name: String, value: String) {
+                runCatching { faceClass.getMethod(name, String::class.java).invoke(face, value) }
+            }
+            fun setIntObj(name: String, value: Int) {
+                runCatching { faceClass.getMethod(name, Integer::class.java).invoke(face, value) }
+            }
+            val oldVersion = runCatching {
+                val ctx = timApplicationContext() ?: hostContext()
+                val resId = ctx?.resources?.getIdentifier(
+                    "aio_poke_old_version_str",
+                    "string",
+                    "com.tencent.tim",
+                ) ?: 0
+                if (resId != 0) ctx?.getString(resId) else null
+            }.getOrNull().takeUnless { it.isNullOrBlank() } ?: "8.9.85"
+            setIntObj("setPokeType", 1)
+            runCatching {
+                faceClass.getMethod("setFaceIndex", Int::class.javaPrimitiveType).invoke(face, 0)
+            }
+            runCatching {
+                faceClass.getMethod("setFaceType", Int::class.javaPrimitiveType).invoke(face, 0)
+            }
+            setStr("setFaceText", "")
+            setStr("setPackId", "")
+            setStr("setStickerId", "")
+            setStr("setResultId", "")
+            setStr("setSurpriseId", "")
+            setStr("setSpokeSummary", "")
+            setStr("setVaspokeName", "")
+            setStr("setVaspokeMinver", "")
+            setStr("setOldVersionStr", oldVersion)
+            setIntObj("setPokeStrength", 0)
+            setIntObj("setPokeFlag", 0)
+            val (element, msgElementClass) = newMsgElement(cl, ELEMENT_TYPE_FACE)
+            msgElementClass.getMethod("setFaceElement", faceClass).invoke(element, face)
+            val (sent, code) = sendElementsResult(
+                chatId,
+                ArrayList<Any>().apply { add(element) },
+            )
+            Log.i(TAG, "poke: send chat=$chatId ok=$sent code=$code")
+            sent
+        }.getOrElse { t ->
+            Log.w(TAG, "poke: send failed chat=$chatId: ${t.javaClass.simpleName} ${t.message}")
+            false
+        }
+    }
+
     fun recallMessage(chatId: String, msgId: Long): Boolean {
         if (!isHost) return false
         if (!ensureServices()) return false
@@ -9034,7 +9108,13 @@ internal object TimBridge {
             isMe = isMe,
             atMe = atMe,
             type = described.type,
-            content = described.content,
+            content = if (described.isPoke) {
+                if (isMe) "你${described.pokeAction}对方" else "$senderName${described.pokeAction}你"
+            } else {
+                described.content
+            },
+            isPoke = described.isPoke,
+            pokeAction = described.pokeAction,
             timeLabel = timeLabel,
             isRead = true,
             sendState = sendState,
@@ -9169,6 +9249,8 @@ internal object TimBridge {
         val superEmojiHeight: Int = 0,
         /** 系统小黄脸/超级表情 serverId（点击播放动画用）。 */
         val faceServerId: Int = 0,
+        val isPoke: Boolean = false,
+        val pokeAction: String = "",
     )
 
     // ---------------------------------------------------------------------
@@ -11157,6 +11239,11 @@ internal object TimBridge {
                 ELEMENT_TYPE_FACE -> {
                     val face = invokeGetter(element, "getFaceElement")
                     val faceText = (face?.let { invokeGetter(it, "getFaceText") } as? String).orEmpty()
+                    val pokeType = (face?.let { invokeGetter(it, "getPokeType") } as? Number)?.toInt() ?: 0
+                    val vaspokeId = (face?.let { invokeGetter(it, "getVaspokeId") } as? Number)?.toInt() ?: 0
+                    if (pokeType > 0 || vaspokeId > 0) {
+                        return describeElements(elements, msgId) to emptyList()
+                    }
                     if (isSuperEmojiFace(face)) {
                         if (elements.size == 1) {
                             return describeElements(elements, msgId) to emptyList()
@@ -11563,6 +11650,20 @@ internal object TimBridge {
                     val face = invokeGetter(element, "getFaceElement")
                     val faceText = (face?.let { invokeGetter(it, "getFaceText") } as? String).orEmpty()
                     val faceElementId = (invokeGetter(element, "getElementId") as? Number)?.toLong() ?: 0L
+                    // 戳一戳：TIM 用 FaceElement(pokeType/vaspokeId) 承载，按系统灰字展示。
+                    val pokeType = (face?.let { invokeGetter(it, "getPokeType") } as? Number)?.toInt() ?: 0
+                    val vaspokeId = (face?.let { invokeGetter(it, "getVaspokeId") } as? Number)?.toInt() ?: 0
+                    if (pokeType > 0 || vaspokeId > 0) {
+                        val summary = (face?.let { invokeGetter(it, "getSpokeSummary") } as? String).orEmpty()
+                        val action = pokeActionText(pokeType, summary)
+                        return ElementInfo(
+                            type = ChatMessageType.SYSTEM,
+                            content = action,
+                            elementId = faceElementId,
+                            isPoke = true,
+                            pokeAction = action,
+                        )
+                    }
                     if (isSuperEmojiFace(face)) {
                         val rawFaceIndex =
                             (face?.let { invokeGetter(it, "getFaceIndex") } as? Number)?.toInt() ?: 0
@@ -25660,6 +25761,8 @@ internal class TimMessageSource : MessageSource {
 
     override fun recallMessage(chatId: String, msgId: Long): Boolean =
         TimBridge.recallMessage(chatId, msgId)
+
+    override fun sendPoke(chatId: String): Boolean = TimBridge.sendPokeMessage(chatId)
 
     override fun downloadAndOpenFile(
         chatId: String,

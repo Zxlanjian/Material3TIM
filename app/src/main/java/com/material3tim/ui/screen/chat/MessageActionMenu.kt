@@ -53,7 +53,6 @@ import androidx.compose.ui.unit.dp
 
 /** 长按菜单动作。 */
 internal enum class MessageMenuAction(val label: String, val icon: ImageVector) {
-    PLUS_ONE("+1", Icons.Filled.AddReaction),
     COPY("复制", Icons.Filled.ContentCopy),
     FORWARD("转发", Icons.Filled.Share),
     MULTI_SELECT("多选", Icons.Filled.Checklist),

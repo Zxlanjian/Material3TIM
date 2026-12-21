@@ -337,7 +337,8 @@ internal fun ChatDetailMiuix(
     // Phase 2b：页面级 Glass 采样 backdrop（关闭模糊/无 runtime shader 时为 null → 纯色回退）。
     val backdrop = rememberPageBackdrop(enableBlur)
     // 输入区叠层的独立采样源（只记录消息列表），见 ChatComposerPanel。
-    val composerBackdrop = rememberPageBackdrop(enableBlur)
+    val chatCustom = LocalChatCustomization.current
+    val composerBackdrop = rememberPageBackdrop(enableBlur && chatCustom.panelProgressiveBlur)
     // 页面内容层长按菜单宿主状态：host 在 NavDisplay 子树内，返回手势优先关菜单。
     val glassMenu = remember { GlassMenuState() }
     // 聊天页顶栏始终是钉住的小标题（不展开大标题），scrollBehavior 只用于玻璃栏的滚动态样式。
@@ -969,9 +970,16 @@ internal fun ChatDetailMiuix(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        // 列表视口底 = 占位 - nav：冷态视口铺满到屏幕底（消息从手势条
-                        // 区域滚过、被压暗带罩出渐变）；键盘态 = 老公式 kbd-nav；面板态 = slot-nav。
-                        .offset { IntOffset(0, -(occupantPx() - navBottomPx)) }
+                        // 面板打开时列表保持全高（画到面板后方，供渐进模糊采样真实消息）；
+                        // 键盘打开时仍沿用原键盘位上移。
+                        .offset {
+                            val shift = if (composer.panel != ChatPanel.None) {
+                                0
+                            } else {
+                                -(occupantPx() - navBottomPx)
+                            }
+                            IntOffset(0, shift)
+                        }
                         .then(
                             if (composerBackdrop != null) {
                                 Modifier
@@ -1045,7 +1053,12 @@ internal fun ChatDetailMiuix(
                                 // 底部留白 = 输入栏 + 导航栏 + 间距（恒定值）：视口底在屏幕底
                                 //（冷态）/占位-导航栏（键盘/面板），三态下最后一条消息
                                 // 与输入栏顶恒距 10dp。
-                                bottom = 10.dp + navigationBarBottom + with(LocalDensity.current) { composerBarHeightPx.toDp() },
+                                bottom = 10.dp + navigationBarBottom + with(LocalDensity.current) { composerBarHeightPx.toDp() } +
+                                    if (composer.panel != ChatPanel.None) {
+                                        with(LocalDensity.current) { occupantPx().toDp() }
+                                    } else {
+                                        0.dp
+                                    },
                             ),
                             overscrollEffect = null,
                         ) {
@@ -1103,6 +1116,9 @@ internal fun ChatDetailMiuix(
         // 预见性返回：面板内容下移+淡出；输入栏随面板一起下移。
         panelBackProgress = { panelBackProgress.value },
             imeInsetPx = imeInsetPx,
+            panelSlotBackground = if (enableBlur && chatCustom.panelProgressiveBlur) {
+                androidx.compose.ui.graphics.Color.Transparent
+            } else null,
                         bandColor = MiuixTheme.colorScheme.surface,
                         reply = { target ->
                             AnimatedReplyBar(target = target) { t ->
@@ -1257,6 +1273,7 @@ internal fun ChatMessageItemMiuix(
     senderRole: GroupMemberRole? = null,
 ) {
     val message = item.message
+    if (message.isPoke && !LocalChatCustomization.current.showPokeGrayText) return
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1266,7 +1283,14 @@ internal fun ChatMessageItemMiuix(
             TimeSeparatorMiuix(separator)
         }
         if (message.type == ChatMessageType.SYSTEM) {
-            SystemMessageMiuix(message.content)
+            SystemMessageMiuix(
+                text = message.content,
+                onClick = if (message.content.contains("撤回")) {
+                    LocalRecalledTipClick.current
+                } else {
+                    null
+                },
+            )
         } else {
             MessageRowMiuix(
                 message = message,
@@ -1406,7 +1430,11 @@ private fun MessageRowMiuix(
                         fontWeight = if (senderCustom.senderNameStyleEnabled) {
                             if (senderCustom.senderNameBold) FontWeight.Bold else null
                         } else null,
-                        color = colorScheme.onSurfaceVariantSummary,
+                        color = if (senderCustom.senderNameStyleEnabled && senderCustom.senderNameColor != 0) {
+                            Color(senderCustom.senderNameColor)
+                        } else {
+                            colorScheme.onSurfaceVariantSummary
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
@@ -1580,16 +1608,14 @@ private fun ChatAvatarSlotMiuix(
         val dataLineKind = LocalChatDataLineKind.current
         val avatarModifier = sidePadding
             .padding(bottom = if (hasMeta) ChatAvatarMetaLift else 0.dp)
-        val avatarClickModifier = if (avatarClickable) {
-            Modifier.clickable { onAvatarClick(message) }
-        } else {
-            Modifier
-        }
-        // 头像长按：发送消息 / @ / 查看资料。
+        // 单击/双击（戳一戳）/长按均交给 ChatAvatarMenuHost 统一手势处理，避免单击先打开资料页。
+        val avatarClickModifier = Modifier
+        // 头像长按：发送消息 / @ / 查看资料；双击：戳一戳。
         ChatAvatarMenuHost(
             message = message,
             canMention = canMention,
             modifier = avatarModifier,
+            onAvatarClick = if (avatarClickable) ({ onAvatarClick(message) }) else null,
         ) {
         // 设备会话里对方（我的手机/电脑/平板）发来的消息：头像用固定设备图标，而不是首字渐变。
         if (dataLineKind != 0 && !message.isMe) {
@@ -2033,6 +2059,7 @@ private fun MultiPartBubbleMiuix(
     position: ChatBubblePosition,
 ) {
     val navigator = LocalNavigator.current
+    val imageLauncher = LocalChatImageLauncher.current
     val imageLabel = stringResource(R.string.chat_image_message)
     // 只有「文字 + 小黄脸」时走行内渲染：表情和文字同高。
     if (message.parts.none {
@@ -2059,7 +2086,7 @@ private fun MultiPartBubbleMiuix(
                 .padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            message.parts.forEach { part ->
+            message.parts.forEachIndexed { partIndex, part ->
                 when (part.kind) {
                     ChatPartKind.TEXT -> Text(
                         text = linkifyContent(
@@ -2100,16 +2127,17 @@ private fun MultiPartBubbleMiuix(
                                     },
                                 )
                                 .clickable {
-                                    part.imagePath?.let {
-                                        navigator.push(
-                                            Route.ChatImage(
-                                                imagePath = it,
-                                                chatId = message.chatId,
-                                                msgId = message.msgId,
-                                                elementId = part.elementId,
-                                            ),
-                                        )
-                                    }
+                                    imageLauncher?.invoke(message, partIndex)
+                                        ?: part.imagePath?.let {
+                                            navigator.push(
+                                                Route.ChatImage(
+                                                    imagePath = it,
+                                                    chatId = message.chatId,
+                                                    msgId = message.msgId,
+                                                    elementId = part.elementId,
+                                                ),
+                                            )
+                                        }
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -2169,6 +2197,7 @@ private fun ImageBubbleMiuix(message: ChatMessage, position: ChatBubblePosition)
         return
     }
     val navigator = LocalNavigator.current
+    val imageLauncher = LocalChatImageLauncher.current
     val secondaryContainer = colorScheme.secondaryContainer
     val tertiaryContainer = colorScheme.tertiaryContainer
     val gradient = remember(secondaryContainer, tertiaryContainer) {
@@ -2188,16 +2217,17 @@ private fun ImageBubbleMiuix(message: ChatMessage, position: ChatBubblePosition)
             .clip(chatMiuixBubbleShapeFor())
             .background(gradient)
             .clickable {
-                message.imagePath?.let {
-                navigator.push(
-                    Route.ChatImage(
-                        imagePath = it,
-                        chatId = message.chatId,
-                        msgId = message.msgId,
-                        elementId = message.elementId,
-                    ),
-                )
-            }
+                imageLauncher?.invoke(message, -1)
+                    ?: message.imagePath?.let {
+                        navigator.push(
+                            Route.ChatImage(
+                                imagePath = it,
+                                chatId = message.chatId,
+                                msgId = message.msgId,
+                                elementId = message.elementId,
+                            ),
+                        )
+                    }
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -2237,6 +2267,7 @@ private fun ImageBubbleMiuix(message: ChatMessage, position: ChatBubblePosition)
 @Composable
 private fun EmojiImageBubbleMiuix(message: ChatMessage) {
     val navigator = LocalNavigator.current
+    val imageLauncher = LocalChatImageLauncher.current
     val ratio = remember(message.imagePath, message.imageWidth, message.imageHeight) {
         when {
             message.imageWidth > 0 && message.imageHeight > 0 ->
@@ -2251,16 +2282,17 @@ private fun EmojiImageBubbleMiuix(message: ChatMessage) {
             .width(widthDp.dp)
             .height(heightDp.dp)
             .clickable {
-                message.imagePath?.let {
-                navigator.push(
-                    Route.ChatImage(
-                        imagePath = it,
-                        chatId = message.chatId,
-                        msgId = message.msgId,
-                        elementId = message.elementId,
-                    ),
-                )
-            }
+                imageLauncher?.invoke(message, -1)
+                    ?: message.imagePath?.let {
+                        navigator.push(
+                            Route.ChatImage(
+                                imagePath = it,
+                                chatId = message.chatId,
+                                msgId = message.msgId,
+                                elementId = message.elementId,
+                            ),
+                        )
+                    }
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -2730,11 +2762,18 @@ private fun TimeSeparatorMiuix(text: String) {
 }
 
 @Composable
-private fun SystemMessageMiuix(text: String) {
+private fun SystemMessageMiuix(text: String, onClick: (() -> Unit)? = null) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp),
+            .padding(vertical = 2.dp)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable { onClick() }
+                } else {
+                    Modifier
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -3432,7 +3471,6 @@ private fun handleMessageMenuAction(
         MessageMenuAction.DELETE -> onDelete(message)
         MessageMenuAction.MULTI_SELECT -> onMultiSelect(message)
         MessageMenuAction.FORWARD -> onForward(message)
-        MessageMenuAction.PLUS_ONE -> onPlusOne(message)
         // at对方在 LocalMessageMenuAction provider 中单独处理（需聚焦输入框 + 弹键盘）。
         MessageMenuAction.AT_SENDER -> Unit
         MessageMenuAction.ADD_TO_FAVORITE -> Unit
@@ -3747,7 +3785,7 @@ private fun SenderRoleBadgeMiuix(role: GroupMemberRole) {
         else -> colorScheme.secondaryContainer
     }
     val content = when {
-        colored && owner -> Color(0xFF2B2100)
+        colored && owner -> Color.White
         colored -> Color.White
         owner -> colorScheme.onPrimary
         else -> colorScheme.onSecondaryContainer

@@ -222,6 +222,11 @@ data class ChatMessage(
     val redPacketStateText: String = "",
     /** 内核 msgId（图片查看器取原图、按 msgId 回查等用；示例数据为 0）。 */
     val msgId: Long = 0L,
+    /** 戳一戳系统灰字（FaceElement.pokeType）。 */
+    val isPoke: Boolean = false,
+    val pokeAction: String = "",
+    /** 防撤回保留的原消息标记。 */
+    val isRecalled: Boolean = false,
 )
 
 /** 聊天信息页的成员项。 */

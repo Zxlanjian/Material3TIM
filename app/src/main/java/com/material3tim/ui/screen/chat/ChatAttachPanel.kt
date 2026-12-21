@@ -196,7 +196,7 @@ internal fun ChatAttachPanelMaterial(
                 } else Modifier
             )
             .background(
-                if (blurBackdrop != null) colorScheme.surfaceContainerLow.copy(alpha = 0.82f)
+                if (blurBackdrop != null) colorScheme.surfaceContainerLow.copy(alpha = 0.30f)
                 else colorScheme.surfaceContainerLow
             ),
         shape = panelShape,
@@ -358,11 +358,10 @@ internal fun ChatAttachPanelMiuix(
         stringResource(R.string.attach_page_more),
     )
 
-    // Phase 2f：附件面板没有自己的底色容器（直接铺在页面背景上），这里给面板内玻璃 Tab 建独立采样源：
-    // 只录制 Tab 所在区域的页面底色，避免采样到页面录制层里 Tab 自己的上一帧（反馈叠亮）。
-    val panelBackdrop = rememberPageBackdrop(LocalEnableBlur.current)
+    // Phase 2f：附件面板内玻璃 Tab 采样聊天列表 backdrop（不再绘制独立不透明面板底色）。
     val custom = LocalChatCustomization.current
     val panelBlurBackdrop = if (custom.panelProgressiveBlur) LocalChatComposerBackdrop.current else null
+    val panelBackdrop = panelBlurBackdrop
     val attachPanelShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
 
     Column(
@@ -383,7 +382,7 @@ internal fun ChatAttachPanelMiuix(
                 } else Modifier
             )
             .background(
-                if (panelBlurBackdrop != null) colorScheme.surface.copy(alpha = 0.80f)
+                if (panelBlurBackdrop != null) colorScheme.surface.copy(alpha = 0.28f)
                 else androidx.compose.ui.graphics.Color.Transparent
             )
             .padding(
@@ -458,11 +457,8 @@ internal fun ChatAttachPanelMiuix(
         // 之前自定义的 surfaceContainer / surfaceContainerHigh 在深色下与页面背景太接近，
         // 选中胶囊和容器会融为一体，默认配色对明暗主题都有足够对比。
         if (pages.size > 1) {
-            // 玻璃 Tab 的独立采样层：只录制 Tab 所在区域的页面底色（不含 Tab 自身）。
+            // 玻璃 Tab 直接采样聊天列表 backdrop（面板不在录制层内，无自采样）。
             Box(modifier = Modifier.fillMaxWidth()) {
-                if (panelBackdrop != null) {
-                    Box(Modifier.matchParentSize().layerBackdrop(panelBackdrop))
-                }
                 if (panelBackdrop != null) {
                     // backdrop 可用（模糊开启 + 设备支持 runtime shader）→ miuix-glass 分段玻璃 Tab。
                     GlassSegmentedTabRow(

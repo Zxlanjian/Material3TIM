@@ -162,15 +162,6 @@ fun SettingPagerMaterial(
                     },
                     {
                         SegmentedSwitchItem(
-                            icon = Icons.Filled.TouchApp,
-                            title = stringResource(id = R.string.settings_double_tap_plus_one),
-                            summary = stringResource(id = R.string.settings_double_tap_plus_one_summary),
-                            checked = uiState.enableDoubleTapPlusOne,
-                            onCheckedChange = actions.onSetDoubleTapPlusOne,
-                        )
-                    },
-                    {
-                        SegmentedSwitchItem(
                             icon = Icons.Filled.AccountCircle,
                             title = stringResource(id = R.string.settings_chat_top_bar_avatar),
                             summary = stringResource(id = R.string.settings_chat_top_bar_avatar_summary),
