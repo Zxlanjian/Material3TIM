@@ -4584,22 +4584,118 @@ internal object TimBridge {
     /**
      * 聊天卡片提醒标签 + 该会话所有 msgBox 事件消息 seq，同时返回 @我 / 特别关心原始标记。
      *
-     * 标签优先级（贴近 TIM 原生 RecentContact 前缀；同一会话只展示一个）：
-     * 1) 1002 [有人回复我] 保持最高（TIM 回复提醒不带 @ 文本，atType 也可能置位，避免误显示成 @我）；
-     * 2) 群聊 @ 位掩码 atType（`atType & 4` = [有人@我]，`atType & 1` = [@全体成员]，TIM 原生 @我 优先于 @全体）；
-     * 3) `listOfSpecificEventTypeInfosInMsgBox` 事件：2001 [有新文件] / 2003 [新的作业] /
-     *    2004,2005 [群公告] / 1007 [QQ红包] / 1004 [@我的红包] / 1005 [@我的礼物]；
-     * 4) `specialCareFlag != 0` -> [特别关心]。
-     * 5) 同时收集所有事件 msgInfos 的 msgSeq，供聊天页「向上箭头」按钮逐条跳转。
-     * @我 标记即使 unread=0 也保留（TIM 的 atType 位本身就是未读 @ 标记）；特别关心 tag 仅未读时显示。
+     * 对齐 TIM 4.1 消息页高亮链路（com.tencent.qqnt.chats.biz.summary.highlight.b / .a）：
+     * - 群聊（chatType=2）走 highlight.b：把事件分成「实时通知」和「普通通知」两个通道，
+     *   每个通道取 msgSeq 最新（同 seq 取 msgTime 更新，仍相同按 AtTypeHelper 优先级）的事件，
+     *   结果按「实时标签 + 普通标签」拼接，因此群聊可同时显示两个标签；
+     *   两个通道都为空时回退 highlight.a 的单标签选择。
+     * - 非群聊走 highlight.a：所有事件按 msgSeq 最新优先，同 seq 按 AtTypeHelper.typeToPriorityMap
+     *   下标大者优先（indexOf(a) > indexOf(b)），只显示一个标签。
+     * - unread <= 0 时 TIM highlight.b 不展示；保留项目既有约定：@我 标记仍显示，
+     *   并保留 TIM highlight.a 对 1008 [新朋友] 的例外。
+     * - atType（atType & 4 -> 1000 [有人@我]，atType & 1 -> 2000 [@全体成员]）与
+     *   specialCareFlag（1006 [特别关心]）作为无 seq 的候选事件参与对应通道竞争；
+     *   真实 msgBox 事件 seq 更新时优先于它们，同 seq 时按 TIM 优先级表比较。
+     * - 同时收集所有事件 msgInfos 的 msgSeq，供聊天页「向上箭头」按钮逐条跳转。
      * 反射失败一律空结果，不崩。
      */
+    private data class MsgBoxEventInfo(
+        val type: Int,
+        val seq: Long,
+        val time: Long,
+        val digest: String? = null,
+    )
+
     private data class PreviewTagResult(
         val tag: ChatPreviewTag?,
+        val secondaryTag: ChatPreviewTag? = null,
         val eventSeqs: List<Long> = emptyList(),
         val hasAtMe: Boolean = false,
         val isSpecialCare: Boolean = false,
     )
+
+    /** TIM AtTypeHelper.realTimeNotificationMap / normalNotificationMap / typeToPriorityMap（下标大者优先）。 */
+    private val timRealtimeEventTypes = setOf(1007, 1005, 1003, 1004, 2000, 1006, 1002, 1000)
+    private val timNormalEventTypes = setOf(2001, 2003, 2004, 2006, 1001, 2005, 20000, 20001)
+    private val timEventPriority = listOf(
+        1009, 1008, 1007, 1005, 1003, 1004, 2001, 2003, 2004, 2000,
+        10000, 20002, 20000, 20001, 2006, 1006, 1002, 1001, 1000, 2005,
+    )
+
+    private fun timEventTag(type: Int): ChatPreviewTag? = when (type) {
+        1000, 1001 -> ChatPreviewTag.AtMe
+        1002 -> ChatPreviewTag.ReplyMe
+        1003 -> ChatPreviewTag.ExclusiveRedPacket
+        1004 -> ChatPreviewTag.MyRedPacket
+        1005 -> ChatPreviewTag.MyGift
+        1006 -> ChatPreviewTag.SpecialCare
+        1007 -> ChatPreviewTag.QQRedPacket
+        1008 -> ChatPreviewTag.NewFriend
+        2000 -> ChatPreviewTag.AtAll
+        2001 -> ChatPreviewTag.NewFile
+        2003 -> ChatPreviewTag.NewHomework
+        2004, 2005 -> ChatPreviewTag.GroupNotice
+        2006 -> ChatPreviewTag.KeywordReminder
+        20000 -> ChatPreviewTag.ClassNotice
+        20001 -> ChatPreviewTag.ClassCheckin
+        else -> null
+    }
+
+    private fun timPriorityOf(type: Int): Int = timEventPriority.indexOf(type)
+
+    /** TIM highlight.b 的通道内比较：msgSeq 新者优先，其次 msgTime，最后按优先级表稳定兜底。 */
+    private fun timChannelNewer(a: MsgBoxEventInfo, b: MsgBoxEventInfo): Boolean {
+        if (a.seq != b.seq) return a.seq > b.seq
+        if (a.time != b.time) return a.time > b.time
+        return timPriorityOf(a.type) > timPriorityOf(b.type)
+    }
+
+    /** TIM highlight.a / AtTypeHelper.j 的比较：msgSeq 新者优先，同 seq 时优先级表下标大者优先。 */
+    private fun timPriorityNewer(a: MsgBoxEventInfo, b: MsgBoxEventInfo): Boolean {
+        if (a.seq != b.seq) return a.seq > b.seq
+        if (a.type == b.type) return false
+        return timPriorityOf(a.type) > timPriorityOf(b.type)
+    }
+
+    private fun pickTimChannelEvent(events: List<MsgBoxEventInfo>, realtime: Boolean): MsgBoxEventInfo? {
+        val allowed = if (realtime) timRealtimeEventTypes else timNormalEventTypes
+        var best: MsgBoxEventInfo? = null
+        for (event in events) {
+            if (event.type !in allowed) continue
+            if (best == null || timChannelNewer(event, best)) best = event
+        }
+        return best
+    }
+
+    private fun pickTimBestEvent(events: List<MsgBoxEventInfo>): MsgBoxEventInfo? {
+        var best: MsgBoxEventInfo? = null
+        for (event in events) {
+            if (timEventTag(event.type) == null) continue
+            if (best == null || timPriorityNewer(event, best)) best = event
+        }
+        return best
+    }
+
+    /** 每个事件取最后一条 msgInfo（TIM highlight.b/a 同款），供标签选择；跳转 seq 仍由 msgBoxEvents 收集。 */
+    private fun msgBoxEventInfos(info: Any): List<MsgBoxEventInfo> {
+        @Suppress("UNCHECKED_CAST")
+        val events = (invokeGetter(info, "getListOfSpecificEventTypeInfosInMsgBox") as? List<Any?>)
+            .orEmpty()
+        if (events.isEmpty()) return emptyList()
+        val result = ArrayList<MsgBoxEventInfo>(events.size)
+        for (event in events) {
+            event ?: continue
+            val type = (invokeGetter(event, "getEventTypeInMsgBox") as? Number)?.toInt() ?: continue
+            @Suppress("UNCHECKED_CAST")
+            val msgInfos = (invokeGetter(event, "getMsgInfos") as? List<Any?>).orEmpty()
+            val last: Any = msgInfos.lastOrNull { it != null } ?: continue
+            val seq = (invokeGetter(last, "getMsgSeq") as? Number)?.toLong() ?: 0L
+            val time = (invokeGetter(last, "getMsgTime") as? Number)?.toLong() ?: 0L
+            val digest = (invokeGetter(last, "getHighlightDigest") as? String)?.takeIf { it.isNotBlank() }
+            result.add(MsgBoxEventInfo(type, seq, time, digest))
+        }
+        return result
+    }
 
     private fun chatPreviewTag(
         info: Any,
@@ -4622,61 +4718,85 @@ internal object TimBridge {
             val isSpecialCare = specialCareFlag != 0
             if (loggedAtMeCare.add("$chatId|atMe=$atMe|care=$isSpecialCare")) {
                 if (atMe) {
-                    Log.i(
-                        TAG,
-                        "atMe: chatId=$chatId atType=$atType unread=$unread source=$sourceLabel",
-                    )
+                    Log.i(TAG, "atMe: chatId=$chatId atType=$atType unread=$unread source=$sourceLabel")
                 }
                 if (isSpecialCare) {
-                    Log.i(
-                        TAG,
-                        "specialCare: chatId=$chatId flag=$specialCareFlag unread=$unread source=$sourceLabel",
-                    )
+                    Log.i(TAG, "specialCare: chatId=$chatId flag=$specialCareFlag unread=$unread source=$sourceLabel")
                 }
             }
+            val events = msgBoxEventInfos(source).ifEmpty { msgBoxEventInfos(info) }
+            val eventSeqs = msgBoxEvents(source).ifEmpty { msgBoxEvents(info) }.mapNotNull { seq ->
+                seq.second.takeIf { it > 0L }
+            }.distinct().sortedDescending()
+            val eventTypes = events.mapTo(LinkedHashSet<Int>()) { it.type }
+            val eventCandidateLog = events.joinToString(",") { "${it.type}@${it.seq}/${it.time}" }
+                .ifEmpty { "none" }
             if (unread <= 0) {
-                // 未读为 0 仍保留 @我 标记（TIM atType 通常已随已读清零；残留时按用户要求仍显示）。
-                val tag = if (atMe) ChatPreviewTag.AtMe else null
-                if (tag != null && loggedChatTags.add("$chatId|$tag")) {
-                    Log.i(TAG, "chatTag: chatId=$chatId atType=$atType unread=0 -> $tag")
+                // 未读为 0：TIM highlight.b 不展示标签；保留 @我 标记（TIM atType 残留时按用户要求仍显示），
+                // 以及 TIM highlight.a 对 1008 [新朋友] 的例外。
+                val tag = when {
+                    atMe -> ChatPreviewTag.AtMe
+                    1008 in eventTypes -> ChatPreviewTag.NewFriend
+                    else -> null
+                }
+                if (tag != null && loggedChatTags.add("$chatId|0|$tag|$eventCandidateLog")) {
+                    Log.i(
+                        TAG,
+                        "chatTag: chatId=$chatId atType=$atType care=$isSpecialCare unread=0 isGroup=$isGroup " +
+                            "candidates=$eventCandidateLog source=$sourceLabel -> $tag",
+                    )
                 }
                 return@runCatching PreviewTagResult(
                     tag = tag,
+                    eventSeqs = eventSeqs,
                     hasAtMe = atMe,
                     isSpecialCare = isSpecialCare,
                 )
             }
-            val events = msgBoxEvents(source).ifEmpty { msgBoxEvents(info) }
-            val eventTypes = events.mapTo(HashSet()) { it.first }
-            val eventSeqs = events.mapNotNull { seq ->
-                seq.second.takeIf { it > 0L }
-            }.distinct().sortedDescending()
-            val tag: ChatPreviewTag? = when {
-                // 有「有人回复我」事件时优先显示回复，而不是被 atType 的 @我 抢走
-                // （TIM 原生的回复提醒不带 @ 文本，仅 atType 也会置位）。
-                1002 in eventTypes -> ChatPreviewTag.ReplyMe
-                atMe -> ChatPreviewTag.AtMe
-                atAll -> ChatPreviewTag.AtAll
-                1005 in eventTypes -> ChatPreviewTag.MyGift
-                2003 in eventTypes -> ChatPreviewTag.NewHomework
-                2001 in eventTypes || 2000 in eventTypes || 2002 in eventTypes ->
-                    ChatPreviewTag.NewFile
-                2004 in eventTypes || 2005 in eventTypes -> ChatPreviewTag.GroupNotice
-                1007 in eventTypes -> ChatPreviewTag.QQRedPacket
-                1004 in eventTypes -> ChatPreviewTag.MyRedPacket
-                isSpecialCare -> ChatPreviewTag.SpecialCare
-                else -> null
+            // atType / specialCareFlag 作为无 seq 的候选事件（与 TIM 1000/2000/1006 事件类型对齐）。
+            val candidates = ArrayList<MsgBoxEventInfo>(events.size + 3)
+            candidates.addAll(events)
+            if (atMe && candidates.none { it.type == 1000 }) {
+                candidates.add(MsgBoxEventInfo(1000, 0L, 0L))
             }
-            if (tag != null && loggedChatTags.add("$chatId|$tag")) {
-                val digests = msgBoxEventDigests(source)
-                    .ifEmpty { msgBoxEventDigests(info) }
+            if (atAll && candidates.none { it.type == 2000 }) {
+                candidates.add(MsgBoxEventInfo(2000, 0L, 0L))
+            }
+            if (isSpecialCare && candidates.none { it.type == 1006 }) {
+                candidates.add(MsgBoxEventInfo(1006, 0L, 0L))
+            }
+            val candidateLog = candidates.joinToString(",") { "${it.type}@${it.seq}/${it.time}" }
+                .ifEmpty { "none" }
+            var primary: ChatPreviewTag? = null
+            var secondary: ChatPreviewTag? = null
+            if (isGroup) {
+                // TIM highlight.b：群聊实时通道 + 普通通道各自选一个，按「实时 + 普通」拼接。
+                val realtimeTag = pickTimChannelEvent(candidates, realtime = true)?.let { timEventTag(it.type) }
+                val normalTag = pickTimChannelEvent(candidates, realtime = false)?.let { timEventTag(it.type) }
+                primary = realtimeTag ?: normalTag
+                if (realtimeTag != null && normalTag != null) secondary = normalTag
+            }
+            if (primary == null) {
+                // 非群聊，或群聊两个通道都无结果：回退 TIM highlight.a 单标签选择。
+                primary = pickTimBestEvent(candidates)?.let { timEventTag(it.type) }
+            }
+            val selected = listOfNotNull(primary, secondary).joinToString("+").ifEmpty { "none" }
+            val logKey = "$chatId|$selected|$candidateLog|atType=$atType|care=$isSpecialCare"
+            if (loggedChatTags.add(logKey)) {
+                val digests = msgBoxEventDigests(source).ifEmpty { msgBoxEventDigests(info) }
                 Log.i(
                     TAG,
-                    "chatTag: chatId=$chatId atType=$atType events=$eventTypes digests=$digests " +
-                        "source=$sourceLabel -> $tag jumpSeqs=$eventSeqs",
+                    "chatTag: chatId=$chatId atType=$atType care=$isSpecialCare unread=$unread isGroup=$isGroup " +
+                        "candidates=$candidateLog digests=$digests source=$sourceLabel -> $selected jumpSeqs=$eventSeqs",
                 )
             }
-            PreviewTagResult(tag, eventSeqs, hasAtMe = atMe, isSpecialCare = isSpecialCare)
+            PreviewTagResult(
+                tag = primary,
+                secondaryTag = secondary,
+                eventSeqs = eventSeqs,
+                hasAtMe = atMe,
+                isSpecialCare = isSpecialCare,
+            )
         }.getOrElse { PreviewTagResult(null) }
     }
 
@@ -5024,6 +5144,7 @@ internal object TimBridge {
             avatarPath = avatarPath,
             dataLineKind = dataLineKind,
             previewTag = previewTagInfo.tag,
+            previewTagSecondary = previewTagInfo.secondaryTag,
             hasAtMe = previewTagInfo.hasAtMe,
             isSpecialCare = previewTagInfo.isSpecialCare,
             previewParts = previewParts,

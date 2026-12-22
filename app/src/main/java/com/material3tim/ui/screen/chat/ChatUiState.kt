@@ -73,6 +73,11 @@ internal fun chatPreviewTagLabel(tag: ChatPreviewTag): String = stringResource(
         ChatPreviewTag.QQRedPacket -> R.string.chat_tag_qq_red_packet
         ChatPreviewTag.ReplyMe -> R.string.chat_tag_reply_me
         ChatPreviewTag.SpecialCare -> R.string.chat_tag_special_care
+        ChatPreviewTag.ExclusiveRedPacket -> R.string.chat_tag_exclusive_red_packet
+        ChatPreviewTag.NewFriend -> R.string.chat_tag_new_friend
+        ChatPreviewTag.KeywordReminder -> R.string.chat_tag_keyword_reminder
+        ChatPreviewTag.ClassNotice -> R.string.chat_tag_class_notice
+        ChatPreviewTag.ClassCheckin -> R.string.chat_tag_class_checkin
     },
 )
 
@@ -84,14 +89,15 @@ internal fun chatPreviewTagLabel(tag: ChatPreviewTag): String = stringResource(
 @Composable
 internal fun chatSummaryAnnotated(chat: ChatItem, tagColor: Color): AnnotatedString {
     val summary = chatSummary(chat)
-    // 用 displayPreviewTag 统一兜底：@我/特别关心即使没有 previewTag（例如示例数据只设了标记）也能显示。
-    val tag = chat.displayPreviewTag
+    // 用 displayPreviewTags 统一兜底：@我/特别关心即使没有 previewTag（例如示例数据只设了标记）也能显示。
+    // TIM 群聊可能同时有实时标签 + 普通标签，按顺序紧邻拼接（如 [有人@我][群公告]）。
+    val tags = chat.displayPreviewTags
     val hasParts = chat.previewParts.isNotEmpty() && chat.draft == null
-    if (tag == null && !hasParts) return AnnotatedString(summary)
+    if (tags.isEmpty() && !hasParts) return AnnotatedString(summary)
     return buildAnnotatedString {
-        if (tag != null && chat.draft == null) {
+        if (tags.isNotEmpty() && chat.draft == null) {
             withStyle(SpanStyle(color = tagColor)) {
-                append(chatPreviewTagLabel(tag))
+                tags.forEach { append(chatPreviewTagLabel(it)) }
             }
             append(' ')
         }
