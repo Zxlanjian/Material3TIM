@@ -1091,8 +1091,6 @@ private fun ChatDetailContent(
 
     // 输入文字 / 当前展开的面板 / 待发送图片在两种 UI 模式之间共享。
     val composer = rememberChatComposerState()
-    // 自带相册选择页（读取 MediaStore 全部分区/全部相册文件夹 + 其他应用入口）是否显示。
-    var showGalleryPicker by remember(chat.id) { mutableStateOf(false) }
     /**
      * 单张图片的复制 + 解码 + 回显发送（suspend 版本，供多选顺序循环直接 await）。
      * copyUriToCache / decodeImageSize 是阻塞 IO/CPU，放 IO 线程；sendPickedMedia 内部要改 Compose 状态，
@@ -1271,7 +1269,7 @@ private fun ChatDetailContent(
     }
 
     /**
-     * 统一处理选择器返回的图片/视频 URI（系统 Photo Picker、自带相册页、其他应用返回的 content:// 共用）：
+     * 统一处理选择器返回的图片/视频 URI（系统 Photo Picker、系统默认相册返回的 content:// 共用）：
      * 图片走「复制到缓存 → 解码尺寸 → 待发送预览条」；视频先复制到缓存并临时按视频消息发送。
      */
     fun processPickedUris(rawUris: List<Uri>) {
@@ -1301,10 +1299,19 @@ private fun ChatDetailContent(
         }
     }
 
-    // 系统 Android Photo Picker（自带跨相册/云端浏览，免存储权限）：保留为「系统照片选择器」入口与权限不足时的兜底。
+    // 系统 Android Photo Picker（自带跨相册/云端浏览，免存储权限）：设置「系统原生照片选择器」时使用。
     val photoPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(MAX_PICK_IMAGES),
     ) { uris -> processPickedUris(uris) }
+
+    // 系统默认相册：ACTION_GET_CONTENT chooser 返回的 Intent（单选 data / 多选 clipData）交给统一处理。
+    val systemGalleryLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            processPickedUris(extractPickedUris(result.data))
+        }
+    }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -1392,9 +1399,31 @@ private fun ChatDetailContent(
     val onAttachAction: (ChatAttachAction) -> Unit = { action ->
         when (action) {
             ChatAttachAction.Photo -> {
-                // 打开自带相册选择页：可切换全部相册文件夹，也可从页内「其他应用」调用系统/第三方选图。
                 composer.closePanels()
-                showGalleryPicker = true
+                if (chatCustomization.galleryPickerSystemDefault) {
+                    // 系统默认相册：ACTION_GET_CONTENT 多选图片，经系统 chooser 选择相册/文件管理器。
+                    val pickIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                        type = "image/*"
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    val chooser = Intent.createChooser(pickIntent, null).apply {
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching { systemGalleryLauncher.launch(chooser) }.onFailure {
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(R.string.chat_gallery_unavailable),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                } else {
+                    // 系统原生照片选择器（图片 + 视频，多选上限 MAX_PICK_IMAGES）。
+                    photoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+                    )
+                }
             }
 
             ChatAttachAction.Camera -> {
@@ -2380,7 +2409,6 @@ private fun ChatDetailContent(
             },
             com.material3tim.ui.component.markdown.LocalMarkdownInlineCmd provides onInlineCmd,
         ) {
-        Box(modifier = Modifier.fillMaxSize()) {
         when (LocalUiMode.current) {
             UiMode.Miuix -> ChatDetailMiuix(
             chat = chat,
@@ -2517,22 +2545,6 @@ private fun ChatDetailContent(
             onSendSystemFace = onSendSystemFace,
             imeController = imeController,
         )
-        }
-        // 相册选择页覆盖在聊天页之上（同一窗口内，避免宿主 Dialog 焦点/返回键问题）。
-        if (showGalleryPicker) {
-            ChatGalleryPickerScreen(
-                onDismiss = { showGalleryPicker = false },
-                onPickedUris = { uris ->
-                    showGalleryPicker = false
-                    processPickedUris(uris)
-                },
-                onOpenSystemPicker = {
-                    showGalleryPicker = false
-                    photoPickerLauncher.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
-                    )
-                },
-            )
         }
         }
         }
@@ -2888,8 +2900,8 @@ internal fun chatSubtitle(chat: ChatItem, showOnlineInGroup: Boolean = false): S
 /** 分组末尾头像下移量：让头像底边对齐气泡底边（跳过气泡下方的时间 / 已读行）。 */
 internal val ChatAvatarMetaLift = 18.dp
 
-/** 聊天加号「照片」多选上限（Photo Picker / 自带相册页 / 其他应用单次最多可选张数）。 */
-internal const val MAX_PICK_IMAGES = 9
+/** 聊天加号「相册」多选上限（系统 Photo Picker / ACTION_GET_CONTENT 单次最多可选张数）。 */
+private const val MAX_PICK_IMAGES = 9
 
 /** 与 bridge 一致的日志 tag：视频/图片选择与发送链路。 */
 private const val MediaLogTag = "Material3Tim"
@@ -3043,6 +3055,21 @@ private fun copyPickedVideoToCache(context: Context, uri: Uri, index: Int, mime:
 
 /** 视频常见扩展名（MIME 为空时的兜底判断）。 */
 private val VideoFileExtensions = setOf("mp4", "mov", "3gp", "3gpp", "webm", "mkv", "avi", "m4v")
+
+/** 从系统默认相册（ACTION_GET_CONTENT chooser）返回的 Intent 中提取选中 URI（支持单选 data 与多选 clipData）。 */
+private fun extractPickedUris(data: Intent?): List<Uri> {
+    if (data == null) return emptyList()
+    val result = ArrayList<Uri>()
+    val clip = data.clipData
+    if (clip != null) {
+        for (i in 0 until clip.itemCount) {
+            clip.getItemAt(i)?.uri?.let { result += it }
+        }
+    } else {
+        data.data?.let { result += it }
+    }
+    return result.distinct()
+}
 
 /** 显示名是否像视频文件（扩展名判断）。 */
 private fun isVideoDisplayName(displayName: String?): Boolean {

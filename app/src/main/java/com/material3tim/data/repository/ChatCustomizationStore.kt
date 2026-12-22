@@ -27,6 +27,8 @@ data class ChatCustomizationState(
     val mutedConversationTextTone: Boolean = true,
     /** 显示消息时间标签（关闭后只保留 +1 标记）。 */
     val showMessageTime: Boolean = true,
+    /** 聊天页「相册」使用系统默认相册（ACTION_GET_CONTENT）；关闭时使用系统原生照片选择器。 */
+    val galleryPickerSystemDefault: Boolean = false,
     /** 自定义消息气泡圆角。 */
     val bubbleCornerEnabled: Boolean = false,
     val bubbleCornerDp: Float = 24f,
@@ -85,6 +87,7 @@ object ChatCustomizationStore {
     private const val KEY_MUTED_BADGE_MIUIX_BLUE = "chat_custom_muted_badge_miuix_blue"
     private const val KEY_MUTED_CONVERSATION_TEXT_TONE = "chat_custom_muted_conversation_text_tone"
     private const val KEY_SHOW_MESSAGE_TIME = "chat_custom_show_message_time"
+    private const val KEY_GALLERY_PICKER_SYSTEM_DEFAULT = "chat_custom_gallery_picker_system_default"
     private const val KEY_BUBBLE_CORNER_ENABLED = "chat_custom_bubble_corner_enabled"
     private const val KEY_BUBBLE_CORNER_DP = "chat_custom_bubble_corner_dp"
     private const val KEY_HIDE_VOICE_BUTTON = "chat_custom_hide_voice_button"
@@ -131,6 +134,7 @@ object ChatCustomizationStore {
             mutedBadgeMiuixBlue = p.getBoolean(KEY_MUTED_BADGE_MIUIX_BLUE, true),
             mutedConversationTextTone = p.getBoolean(KEY_MUTED_CONVERSATION_TEXT_TONE, true),
             showMessageTime = p.getBoolean(KEY_SHOW_MESSAGE_TIME, true),
+            galleryPickerSystemDefault = p.getBoolean(KEY_GALLERY_PICKER_SYSTEM_DEFAULT, false),
             bubbleCornerEnabled = p.getBoolean(KEY_BUBBLE_CORNER_ENABLED, false),
             bubbleCornerDp = p.getFloat(KEY_BUBBLE_CORNER_DP, 24f).coerceIn(0f, 32f),
             hideVoiceButton = p.getBoolean(KEY_HIDE_VOICE_BUTTON, false),
@@ -175,6 +179,8 @@ object ChatCustomizationStore {
     fun setMutedConversationTextTone(value: Boolean) =
         update { putBoolean(KEY_MUTED_CONVERSATION_TEXT_TONE, value) }
     fun setShowMessageTime(value: Boolean) = update { putBoolean(KEY_SHOW_MESSAGE_TIME, value) }
+    fun setGalleryPickerSystemDefault(value: Boolean) =
+        update { putBoolean(KEY_GALLERY_PICKER_SYSTEM_DEFAULT, value) }
     fun setBubbleCornerEnabled(value: Boolean) = update { putBoolean(KEY_BUBBLE_CORNER_ENABLED, value) }
     fun setBubbleCornerDp(value: Float) =
         update { putFloat(KEY_BUBBLE_CORNER_DP, value.coerceIn(0f, 32f)) }
