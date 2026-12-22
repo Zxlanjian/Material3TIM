@@ -437,7 +437,8 @@ private fun MemberListMaterial(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(2.dp),
             contentPadding = PaddingValues(
-                start = 16.dp,
+                // 左右留白对称（索引条可见字母落在 24dp 留白内，不遮挡内容）。
+                start = if (showIndexBar) IndexBarReservedEnd else 16.dp,
                 end = if (showIndexBar) IndexBarReservedEnd else 16.dp,
                 top = 0.dp,
                 bottom = 16.dp + bottomPadding,

@@ -313,6 +313,8 @@ internal fun ChatMembersMiuix(
                 title = stringResource(R.string.chat_info_members),
                 scrollBehavior = scrollBehavior,
                 backdrop = backdrop,
+                // 显式跟随列表：索引条拖动走 scrollToItem 不经 nestedScroll，仅靠 scrollBehavior 会误判为未滚动而隐藏毛玻璃。
+                isContentScrolled = listState.canScrollBackward,
                 navigationIcon = {
                     // 圆形 Glass 按钮（玻璃模式）/ 普通 IconButton（纯色回退）。
                     HyperTopBarIconButton(
@@ -468,8 +470,9 @@ internal fun ChatMembersMiuix(
                         .overScrollVertical()
                         .nestedScroll(scrollBehavior.nestedScrollConnection),
                     contentPadding = PaddingValues(
-                        start = innerPadding.calculateStartPadding(layoutDirection) + 12.dp,
-                        end = innerPadding.calculateEndPadding(layoutDirection) + 12.dp + IndexBarReservedEnd,
+                        // 左右留白对称（索引条可见字母落在 24dp 留白内，不遮挡内容）。
+                        start = innerPadding.calculateStartPadding(layoutDirection) + IndexBarReservedEnd,
+                        end = innerPadding.calculateEndPadding(layoutDirection) + IndexBarReservedEnd,
                         top = innerPadding.calculateTopPadding() + 6.dp,
                         bottom = navigationBarPadding + 24.dp,
                     ),
