@@ -48,6 +48,12 @@ interface ChatSource {
     /** 阻塞加载群公告历史（按时间倒序）；失败返回 null。 */
     fun loadGroupNotices(chatId: String): List<GroupNotice>? = null
 
+    /** 确认群公告已读（需要确认的公告）；成功返回 true。阻塞，IO 线程调用。 */
+    fun confirmGroupNotice(chatId: String, noticeId: String): Boolean = false
+
+    /** 下载并缓存公告图片，返回本地路径；失败返回 null。阻塞，IO 线程调用。 */
+    fun cacheNoticeImage(url: String): String? = null
+
     /**
      * 群助手（TIM「群助手」二级页数据）：收进群助手的群列表 + 是否显示列表入口卡片。
      * 独立 App 默认 null（安全）。

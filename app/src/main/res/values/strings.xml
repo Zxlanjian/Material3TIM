@@ -185,6 +185,11 @@
     <string name="chat_info_notice">群公告</string>
     <string name="chat_info_notice_empty">暂无群公告</string>
     <string name="chat_notice_list">群公告</string>
+    <string name="chat_notice_confirm">确认收到</string>
+    <string name="chat_notice_confirmed">你已确认</string>
+    <string name="chat_notice_pending_confirm">待确认</string>
+    <string name="chat_notice_confirm_failed">确认失败，请重试</string>
+    <string name="chat_notice_image_failed">图片加载失败</string>
     <string name="chat_record_title">聊天记录</string>
     <string name="chat_video_title">视频</string>
     <string name="chat_video_fullscreen">全屏</string>

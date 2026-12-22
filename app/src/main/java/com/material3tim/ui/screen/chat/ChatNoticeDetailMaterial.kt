@@ -3,6 +3,7 @@ package com.material3tim.ui.screen.chat
 import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -14,9 +15,12 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,11 +46,16 @@ import com.material3tim.ui.component.material.expressiveTopAppBarColors
 internal fun ChatNoticeDetailMaterial(
     notice: GroupNotice?,
     loaded: Boolean,
+    confirming: Boolean,
+    onConfirm: () -> Unit,
     onBack: () -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
-    val content = notice?.content.orEmpty()
+    val currentNotice = notice
+    val content = currentNotice?.content.orEmpty()
+    val images = currentNotice?.images.orEmpty()
+    val hasBody = content.isNotBlank() || images.isNotEmpty()
     ExpressiveScaffold(
         topBar = {
             TopAppBar(
@@ -125,7 +134,20 @@ internal fun ChatNoticeDetailMaterial(
                                     )
                                 }
                             }
-                        } else {
+                        }
+                        images.forEach { image ->
+                            Spacer(Modifier.height(10.dp))
+                            NoticeImage(
+                                image = image,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(noticeImageAspectRatio(image))
+                                    .clip(RoundedCornerShape(12.dp)),
+                                placeholderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
+                                errorTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (!hasBody) {
                             Box(
                                 modifier = Modifier.fillMaxWidth(),
                                 contentAlignment = Alignment.Center,
@@ -135,6 +157,23 @@ internal fun ChatNoticeDetailMaterial(
                                         if (loaded) R.string.chat_info_notice_empty else R.string.chat_info_notice,
                                     ),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        if (currentNotice != null && currentNotice.confirmRequired) {
+                            val confirmed = currentNotice.confirmed
+                            Spacer(Modifier.height(16.dp))
+                            Button(
+                                onClick = onConfirm,
+                                enabled = !confirmed && !confirming,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        if (confirmed) R.string.chat_notice_confirmed else R.string.chat_notice_confirm,
+                                    ),
                                 )
                             }
                         }

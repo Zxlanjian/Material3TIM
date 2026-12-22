@@ -12,10 +12,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import android.widget.Toast
@@ -171,20 +174,56 @@ internal fun ChatNoticeMaterial(
                                 )
                             }
                             val time = formatNoticeTime(notice.timeMillis)
-                            if (time.isNotBlank()) {
+                            if (time.isNotBlank() || notice.confirmRequired) {
                                 Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = time,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (time.isNotBlank()) {
+                                        Text(
+                                            text = time,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (notice.confirmRequired) {
+                                        if (time.isNotBlank()) Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = stringResource(
+                                                if (notice.confirmed) {
+                                                    R.string.chat_notice_confirmed
+                                                } else {
+                                                    R.string.chat_notice_pending_confirm
+                                                },
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (notice.confirmed) {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            } else {
+                                                MaterialTheme.colorScheme.primary
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                            if (notice.images.isNotEmpty()) {
+                                Spacer(Modifier.height(8.dp))
+                                NoticeImage(
+                                    image = notice.images.first(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(130.dp)
+                                        .clip(RoundedCornerShape(12.dp)),
+                                    placeholderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
+                                    errorTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = notice.content,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
+                            if (notice.content.isNotBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = notice.content,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
                         }
                     }
                 }

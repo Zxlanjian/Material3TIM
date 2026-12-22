@@ -1,11 +1,15 @@
 package com.material3tim.ui.screen.chat
 
+import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import com.material3tim.R
 import com.material3tim.data.model.GroupNotice
 import com.material3tim.data.repository.ChatRepository
 import com.material3tim.data.repository.MessageRepository
@@ -14,14 +18,18 @@ import com.material3tim.ui.LocalUiMode
 import com.material3tim.ui.UiMode
 import com.material3tim.ui.navigation3.LocalNavigator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** 单条群公告详情页：展示完整公告正文（不截断）。 */
 @Composable
 fun ChatNoticeDetailScreen(chatId: String, noticeId: String) {
     val navigator = LocalNavigator.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var notice by remember(chatId, noticeId) { mutableStateOf<GroupNotice?>(null) }
     var loaded by remember(chatId, noticeId) { mutableStateOf(false) }
+    var confirming by remember(chatId, noticeId) { mutableStateOf(false) }
 
     LaunchedEffect(chatId, noticeId) {
         // 兜底逻辑必须保证 loaded 一定置 true，避免异常/无数据时永久停留在加载态。
@@ -29,10 +37,52 @@ fun ChatNoticeDetailScreen(chatId: String, noticeId: String) {
         loaded = true
     }
 
+    val onConfirm: () -> Unit = {
+        val target = notice
+        if (target != null && target.confirmRequired && !target.confirmed && !confirming) {
+            confirming = true
+            scope.launch {
+                try {
+                    val ok = withContext(Dispatchers.IO) {
+                        runCatching {
+                            AppDataSources.chatSource?.confirmGroupNotice(chatId, target.id) ?: false
+                        }.getOrDefault(false)
+                    }
+                    if (ok) {
+                        notice = notice?.let { current ->
+                            if (current.id == target.id) {
+                                current.copy(confirmed = true, readNum = current.readNum + 1)
+                            } else {
+                                current
+                            }
+                        }
+                    } else {
+                        Toast.makeText(context, R.string.chat_notice_confirm_failed, Toast.LENGTH_SHORT)
+                            .show()
+                    }
+                } finally {
+                    confirming = false
+                }
+            }
+        }
+    }
+
     val onBack: () -> Unit = { navigator.pop() }
     when (LocalUiMode.current) {
-        UiMode.Miuix -> ChatNoticeDetailMiuix(notice = notice, loaded = loaded, onBack = onBack)
-        UiMode.Material -> ChatNoticeDetailMaterial(notice = notice, loaded = loaded, onBack = onBack)
+        UiMode.Miuix -> ChatNoticeDetailMiuix(
+            notice = notice,
+            loaded = loaded,
+            confirming = confirming,
+            onConfirm = onConfirm,
+            onBack = onBack,
+        )
+        UiMode.Material -> ChatNoticeDetailMaterial(
+            notice = notice,
+            loaded = loaded,
+            confirming = confirming,
+            onConfirm = onConfirm,
+            onBack = onBack,
+        )
     }
 }
 

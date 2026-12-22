@@ -20,6 +20,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -213,20 +215,56 @@ internal fun ChatNoticeMiuix(
                                     )
                                 }
                                 val time = formatNoticeTime(notice.timeMillis)
-                                if (time.isNotBlank()) {
+                                if (time.isNotBlank() || notice.confirmRequired) {
                                     Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = time,
-                                        fontSize = 11.sp,
-                                        color = colorScheme.onSurfaceVariantSummary,
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (time.isNotBlank()) {
+                                            Text(
+                                                text = time,
+                                                fontSize = 11.sp,
+                                                color = colorScheme.onSurfaceVariantSummary,
+                                            )
+                                        }
+                                        if (notice.confirmRequired) {
+                                            if (time.isNotBlank()) Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = stringResource(
+                                                    if (notice.confirmed) {
+                                                        R.string.chat_notice_confirmed
+                                                    } else {
+                                                        R.string.chat_notice_pending_confirm
+                                                    },
+                                                ),
+                                                fontSize = 11.sp,
+                                                color = if (notice.confirmed) {
+                                                    colorScheme.onSurfaceVariantSummary
+                                                } else {
+                                                    colorScheme.primary
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                                if (notice.images.isNotEmpty()) {
+                                    Spacer(Modifier.height(8.dp))
+                                    NoticeImage(
+                                        image = notice.images.first(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(130.dp)
+                                            .clip(RoundedCornerShape(12.dp)),
+                                        placeholderColor = colorScheme.onSurface.copy(alpha = 0.06f),
+                                        errorTextColor = colorScheme.onSurfaceVariantSummary,
                                     )
                                 }
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = notice.content,
-                                    fontSize = 14.sp,
-                                    color = colorScheme.onSurface,
-                                )
+                                if (notice.content.isNotBlank()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = notice.content,
+                                        fontSize = 14.sp,
+                                        color = colorScheme.onSurface,
+                                    )
+                                }
                             }
                         }
                     }
