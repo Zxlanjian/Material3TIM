@@ -1091,6 +1091,8 @@ private fun ChatDetailContent(
 
     // 输入文字 / 当前展开的面板 / 待发送图片在两种 UI 模式之间共享。
     val composer = rememberChatComposerState()
+    // 自带相册选择页（读取 MediaStore 全部分区/全部相册文件夹 + 其他应用入口）是否显示。
+    var showGalleryPicker by remember(chat.id) { mutableStateOf(false) }
     /**
      * 单张图片的复制 + 解码 + 回显发送（suspend 版本，供多选顺序循环直接 await）。
      * copyUriToCache / decodeImageSize 是阻塞 IO/CPU，放 IO 线程；sendPickedMedia 内部要改 Compose 状态，
@@ -1268,12 +1270,13 @@ private fun ChatDetailContent(
         }
     }
 
-    // 「相册」用系统媒体选择器多选（最多 9 项，图片 + 视频）：
-    // 图片仍走「复制到缓存 → 解码尺寸 → 后台发送」；视频先复制到缓存并**临时按文件消息发送**，
-    // 等 bridge 的 sendVideo 接入后再换成真正的视频消息（后续任务）。
-    val photoPickerLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickMultipleVisualMedia(MAX_PICK_IMAGES),
-    ) { uris ->
+    /**
+     * 统一处理选择器返回的图片/视频 URI（系统 Photo Picker、自带相册页、其他应用返回的 content:// 共用）：
+     * 图片走「复制到缓存 → 解码尺寸 → 待发送预览条」；视频先复制到缓存并临时按视频消息发送。
+     */
+    fun processPickedUris(rawUris: List<Uri>) {
+        if (rawUris.isEmpty()) return
+        val uris = rawUris.take(MAX_PICK_IMAGES)
         // 多选：协程内按选择顺序逐项处理（每项 await 完再下一项，本地回显顺序=选择顺序）；
         // 复制/解码在 IO 线程，避免选多张云端图/大视频时主线程卡顿/ANR。
         scope.launch {
@@ -1297,6 +1300,11 @@ private fun ChatDetailContent(
             }
         }
     }
+
+    // 系统 Android Photo Picker（自带跨相册/云端浏览，免存储权限）：保留为「系统照片选择器」入口与权限不足时的兜底。
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(MAX_PICK_IMAGES),
+    ) { uris -> processPickedUris(uris) }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -1383,10 +1391,11 @@ private fun ChatDetailContent(
 
     val onAttachAction: (ChatAttachAction) -> Unit = { action ->
         when (action) {
-            ChatAttachAction.Photo -> photoPickerLauncher.launch(
-                // 相册同时可选图片和视频（多选上限 MAX_PICK_IMAGES）。
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
-            )
+            ChatAttachAction.Photo -> {
+                // 打开自带相册选择页：可切换全部相册文件夹，也可从页内「其他应用」调用系统/第三方选图。
+                composer.closePanels()
+                showGalleryPicker = true
+            }
 
             ChatAttachAction.Camera -> {
                 val uri = createCameraImageUri(context)
@@ -2371,6 +2380,7 @@ private fun ChatDetailContent(
             },
             com.material3tim.ui.component.markdown.LocalMarkdownInlineCmd provides onInlineCmd,
         ) {
+        Box(modifier = Modifier.fillMaxSize()) {
         when (LocalUiMode.current) {
             UiMode.Miuix -> ChatDetailMiuix(
             chat = chat,
@@ -2507,6 +2517,23 @@ private fun ChatDetailContent(
             onSendSystemFace = onSendSystemFace,
             imeController = imeController,
         )
+        }
+        // 相册选择页覆盖在聊天页之上（同一窗口内，避免宿主 Dialog 焦点/返回键问题）。
+        if (showGalleryPicker) {
+            ChatGalleryPickerScreen(
+                onDismiss = { showGalleryPicker = false },
+                onPickedUris = { uris ->
+                    showGalleryPicker = false
+                    processPickedUris(uris)
+                },
+                onOpenSystemPicker = {
+                    showGalleryPicker = false
+                    photoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+                    )
+                },
+            )
+        }
         }
         }
     }
@@ -2861,8 +2888,8 @@ internal fun chatSubtitle(chat: ChatItem, showOnlineInGroup: Boolean = false): S
 /** 分组末尾头像下移量：让头像底边对齐气泡底边（跳过气泡下方的时间 / 已读行）。 */
 internal val ChatAvatarMetaLift = 18.dp
 
-/** 聊天加号「照片」多选上限（系统 Photo Picker 单次最多可选张数）。 */
-private const val MAX_PICK_IMAGES = 9
+/** 聊天加号「照片」多选上限（Photo Picker / 自带相册页 / 其他应用单次最多可选张数）。 */
+internal const val MAX_PICK_IMAGES = 9
 
 /** 与 bridge 一致的日志 tag：视频/图片选择与发送链路。 */
 private const val MediaLogTag = "Material3Tim"
