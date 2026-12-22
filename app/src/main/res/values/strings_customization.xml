@@ -16,8 +16,8 @@
     <string name="custom_section_chat">聊天页</string>
     <string name="custom_show_message_time">显示消息时间</string>
     <string name="custom_show_message_time_summary">关闭后聊天气泡下方不再显示时间标签</string>
-    <string name="custom_gallery_picker_system">相册使用 TIM 内置相册</string>
-    <string name="custom_gallery_picker_system_summary">开启后点击聊天页「相册」打开 TIM 自己的相册选图；关闭则使用系统原生照片选择器</string>
+    <string name="custom_gallery_picker_system">相册使用内置相册（TIM 权限链路）</string>
+    <string name="custom_gallery_picker_system_summary">开启后点击聊天页「相册」直接打开内置相册：按 TIM 已授予的媒体权限读取本机相册文件夹，快速选图/视频；关闭则使用系统原生照片选择器</string>
     <string name="custom_bubble_corner">自定义消息气泡圆角</string>
     <string name="custom_bubble_corner_summary">开启后可调整气泡大圆角（0–32dp）</string>
     <string name="custom_bubble_corner_value">圆角大小</string>

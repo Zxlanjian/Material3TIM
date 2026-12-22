@@ -542,6 +542,25 @@
     <string name="support_wechat">微信</string>
     <string name="support_wechat_summary">使用微信扫码赞赏</string>
 
-    <!-- 系统默认相册（ACTION_GET_CONTENT）无可用选择器时提示 -->
+    <!-- ========== 相册选择页（自带：TIM 权限链路读取 MediaStore，所有相册文件夹 + 其他应用入口） ========== -->
+    <string name="chat_gallery_title">相册</string>
+    <string name="chat_gallery_all">全部图片</string>
+    <string name="chat_gallery_folders">相册文件夹</string>
+    <string name="chat_gallery_other_folder">其他</string>
+    <string name="chat_gallery_folder_current">相册文件夹：%1$s（%2$d）▾</string>
+    <string name="chat_gallery_album_summary">%1$s（%2$d）</string>
+    <string name="chat_gallery_other_apps">其他应用</string>
+    <string name="chat_gallery_other_apps_unavailable">没有可用于选择图片的应用</string>
+    <string name="chat_gallery_system_picker">系统照片选择器</string>
+    <string name="chat_gallery_confirm_add">添加（%1$d）</string>
+    <string name="chat_gallery_max_selected">最多选择 %1$d 项</string>
+    <string name="chat_gallery_empty">没有找到图片</string>
+    <string name="chat_gallery_load_failed">读取相册失败</string>
+    <string name="chat_gallery_video_label">视频</string>
+    <string name="chat_gallery_permission_title">需要访问相册</string>
+    <string name="chat_gallery_permission_summary">授权后可以浏览本机全部分区和相册文件夹；也可以直接用系统照片选择器或其他应用选图。</string>
+    <string name="chat_gallery_permission_host_summary">当前宿主尚未授予相册读取权限，请使用系统照片选择器或其他应用选择图片。</string>
+    <string name="chat_gallery_grant_permission">允许访问相册</string>
+    <!-- 系统默认相册 / 照片选择器无可用选择器时提示 -->
     <string name="chat_gallery_unavailable">没有可用于选择图片的应用</string>
 </resources>
