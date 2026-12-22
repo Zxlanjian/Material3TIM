@@ -279,36 +279,41 @@ internal fun BubbleActionMenuHost(
     val viewConfiguration = LocalViewConfiguration.current
     var hostCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val latestSelectableTextBounds by rememberUpdatedState(selectableTextBounds)
-    // Miuix 玻璃菜单锚点：1dp Box 放在气泡上方/下方（窗口坐标换算回宿主 Box 局部坐标）。
-    // 上方放得下优先放上方，否则下方；水平按发送方贴气泡右/左边（与 M3E 菜单一致）。
+    // Miuix 玻璃菜单 1dp 锚点（相对宿主 Box 的本地偏移）：长按时一次性算好并写入 state。
+    // 不能依赖派生值在菜单已打开后才更新，否则 GlassTransformPopup 会从旧的 (0,0) 左上角 morph。
     val density = LocalDensity.current
     val windowSize = LocalWindowInfo.current.containerSize
     val topInset = WindowInsets.statusBars.getTop(density)
     val bottomInset = WindowInsets.navigationBars.getBottom(density)
     val gapPx = with(density) { 8.dp.roundToPx() }
     val marginPx = with(density) { 12.dp.roundToPx() }
-    val estMenuHeightPx = with(density) {
-        (44.dp * menuActions.size + 16.dp).coerceAtMost(416.dp).roundToPx()
-    }
-    val hostPositionInWindow = hostCoordinates?.positionInWindow()
-    val miuixAnchorOffset = if (bubbleBounds != IntRect.Zero && hostPositionInWindow != null) {
-        val aboveTop = bubbleBounds.top - gapPx - estMenuHeightPx
-        val belowTop = bubbleBounds.bottom + gapPx
+    var anchorOffset by remember(message.id) { mutableStateOf(IntOffset.Zero) }
+    var anchorLaidOut by remember(message.id) { mutableStateOf(false) }
+    fun computeAnchorOffset(press: Offset): IntOffset {
+        val host = hostCoordinates
+        val bubble = bubbleBounds
+        if (host == null || bubble == IntRect.Zero) {
+            return IntOffset(press.x.roundToInt(), press.y.roundToInt())
+        }
+        val estMenuHeightPx = with(density) {
+            (44.dp * menuActions.size + 16.dp).coerceAtMost(416.dp).roundToPx()
+        }
+        val aboveTop = bubble.top - gapPx - estMenuHeightPx
+        val belowTop = bubble.bottom + gapPx
         val fitsAbove = aboveTop >= topInset + marginPx
         val fitsBelow = belowTop + estMenuHeightPx <= windowSize.height - bottomInset - marginPx
-        val spaceAbove = bubbleBounds.top - topInset
-        val spaceBelow = windowSize.height - bottomInset - bubbleBounds.bottom
+        val spaceAbove = bubble.top - topInset
+        val spaceBelow = windowSize.height - bottomInset - bubble.bottom
         val useAbove = fitsAbove || (!fitsBelow && spaceAbove >= spaceBelow)
         val minY = topInset + marginPx
         val maxY = (windowSize.height - bottomInset - marginPx - estMenuHeightPx).coerceAtLeast(minY)
         val anchorY = (if (useAbove) aboveTop else belowTop).coerceIn(minY, maxY)
-        val anchorX = if (message.isMe) bubbleBounds.right else bubbleBounds.left
-        IntOffset(
-            (anchorX - hostPositionInWindow.x).roundToInt(),
-            (anchorY - hostPositionInWindow.y).roundToInt(),
+        val anchorX = if (message.isMe) bubble.right else bubble.left
+        val hostPos = host.positionInWindow()
+        return IntOffset(
+            (anchorX - hostPos.x).roundToInt(),
+            (anchorY - hostPos.y).roundToInt(),
         )
-    } else {
-        IntOffset(pressPosition.x.roundToInt(), pressPosition.y.roundToInt())
     }
     val latestOnTextLongPress by rememberUpdatedState(onTextLongPress)
     val latestOnMenuClosed by rememberUpdatedState(onMenuClosed)
@@ -379,6 +384,14 @@ internal fun BubbleActionMenuHost(
                                 r.bottom.roundToInt(),
                             )
                         }
+                        val newAnchor = computeAnchorOffset(down.position)
+                        if (newAnchor != anchorOffset) {
+                            anchorLaidOut = false
+                            anchorOffset = newAnchor
+                        } else {
+                            // 同一条消息同一位置再次长按：锚点已经在位，无需等待重新布局。
+                            anchorLaidOut = true
+                        }
                         if (onSelectableText) {
                             // 文本区：不消费任何指针事件，让 SelectionContainer 正常建立选区；
                             // 长按超时立即通知文本气泡全选当前消息文本（选区高亮 + 手柄），
@@ -408,8 +421,9 @@ internal fun BubbleActionMenuHost(
         // cornerRadius 与展开面板一致（24dp，start==end）→ 不会出现负圆角。
         Box(
             modifier = Modifier
-                .offset { miuixAnchorOffset }
+                .offset { anchorOffset }
                 .size(1.dp)
+                .onGloballyPositioned { anchorLaidOut = true }
                 .glassPopupAnchor(anchor = menuAnchor, cornerRadius = 24.dp, floating = true),
         )
         content()
@@ -419,6 +433,7 @@ internal fun BubbleActionMenuHost(
                 actions = menuActions,
                 show = show,
                 anchor = menuAnchor,
+                anchorLaidOut = anchorLaidOut,
                 isMe = message.isMe,
                 onDismiss = { show = false; latestOnMenuClosed?.invoke() },
                 onAction = { action ->
@@ -506,6 +521,7 @@ private fun MiuixBubbleMenu(
     actions: List<MessageMenuAction>,
     show: Boolean,
     anchor: GlassPopupAnchor,
+    anchorLaidOut: Boolean,
     isMe: Boolean,
     onDismiss: () -> Unit,
     onAction: (MessageMenuAction) -> Unit,
@@ -530,8 +546,8 @@ private fun MiuixBubbleMenu(
     }
     // 长按后 show 变 true：先等一帧，让 1dp 锚点 Box 移动到本次长按点并完成测量上报，
     // 再交给页面级宿主用 GlassTransformPopup 从手指点展开（预测性返回跟手收缩回手指点）。
-    LaunchedEffect(show) {
-        if (!show) return@LaunchedEffect
+    LaunchedEffect(show, anchorLaidOut) {
+        if (!show || !anchorLaidOut) return@LaunchedEffect
         withFrameNanos { }
         glassMenu?.show(
             owner = menuOwner,
