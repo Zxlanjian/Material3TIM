@@ -43,6 +43,7 @@ internal data class GroupedChatMessage(
 
 /** 同一发送者的连续消息只有时间间隔小于 5 分钟才保持在同一组。 */
 internal const val ChatGroupGapMinutes = 5
+private const val ChatGroupGapMs = ChatGroupGapMinutes * 60_000L
 
 private val GroupSpacing = 10.dp
 private val InGroupSpacing = 2.dp
@@ -55,9 +56,13 @@ private val ChatTimeRegex = Regex("""^(\d{1,2}):(\d{2})$""")
  * 分组规则（任一条件成立即开启新组）：
  * 1. 发送者变化（`isMe` 不同；对方消息还要求 `senderName` 相同）；
  * 2. 当前或上一条是 [ChatMessageType.SYSTEM]；
- * 3. 当前消息带时间分隔条（`timeSeparator != null`）；
- * 4. 两条消息的 "HH:mm" 时间差 >= 5 分钟（跨天 / 无法解析时按解析结果决定：
- *    无法解析时不在时间维度上拆组）。
+ * 3. 当前消息带非空时间分隔条（`timeSeparator`）；
+ * 4. 两条消息的真实时间差 >= 5 分钟。
+ *
+ * 时间判定优先用 `timestampMs`（毫秒）而不是 "HH:mm" 文本：`HH:mm` 只保留到分钟，
+ * 4 分多钟的两条消息在分钟进位后可能差值算成 5 分钟而被误拆组（此时又没到 5 分钟、
+ * 不会插入时间分隔条，视觉上就是两条很靠近的气泡莫名隔开一大段）；另外跨午夜时
+ * 文本差值变负也会被误判为新组。仅当没有时间戳（示例数据等）时才回退解析 "HH:mm"。
  */
 internal fun groupChatMessages(messages: List<ChatMessage>): List<GroupedChatMessage> {
     if (messages.isEmpty()) return emptyList()
@@ -178,13 +183,36 @@ internal fun parseChatTimeMinutes(timeLabel: String): Int? {
 
 private fun isNewGroupBetween(previous: ChatMessage, current: ChatMessage): Boolean {
     if (previous.type == ChatMessageType.SYSTEM || current.type == ChatMessageType.SYSTEM) return true
-    if (current.timeSeparator != null) return true
+    // 空白分隔条不渲染也不拆组，避免上游给了 "" 也把连续消息切开。
+    if (!current.timeSeparator.isNullOrBlank()) {
+        val gapMs = current.timestampMs - previous.timestampMs
+        if (previous.isMe == current.isMe &&
+            previous.timestampMs > 0L && current.timestampMs > 0L &&
+            gapMs >= 0L && gapMs < ChatGroupGapMs
+        ) {
+            // 诊断：真实间隔不足 5 分钟却带分隔条，检查上游分隔条计算是否异常。
+            android.util.Log.i(
+                "Material3Tim",
+                "bubbleGroup: split by separator within ${gapMs}ms prev=${previous.id} " +
+                    "cur=${current.id} sep=${current.timeSeparator}",
+            )
+        }
+        return true
+    }
     if (previous.isMe != current.isMe) return true
     if (!current.isMe && previous.senderName != current.senderName) return true
+
+    val previousTs = previous.timestampMs
+    val currentTs = current.timestampMs
+    if (previousTs > 0L && currentTs > 0L) {
+        // 真实毫秒时间差：跨小时/跨午夜都按绝对间隔判断，不受分钟截断影响。
+        val gapMs = currentTs - previousTs
+        return gapMs >= ChatGroupGapMs || gapMs <= -ChatGroupGapMs
+    }
 
     val previousMinutes = parseChatTimeMinutes(previous.timeLabel) ?: return false
     val currentMinutes = parseChatTimeMinutes(current.timeLabel) ?: return false
     val gap = currentMinutes - previousMinutes
-    // 负数说明跨天（只解析了时分），同样视为大于 5 分钟。
+    // 无时间戳的兜底（示例数据）：负数说明跨天（只解析了时分），同样视为大于 5 分钟。
     return gap < 0 || gap >= ChatGroupGapMinutes
 }

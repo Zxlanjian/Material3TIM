@@ -1330,7 +1330,7 @@ internal fun ChatMessageItemMiuix(
             .fillMaxWidth()
             .padding(top = item.group.spacingBefore),
     ) {
-        message.timeSeparator?.let { separator ->
+        message.timeSeparator?.takeIf { it.isNotBlank() }?.let { separator ->
             TimeSeparatorMiuix(separator)
         }
         if (message.type == ChatMessageType.SYSTEM) {
@@ -1693,8 +1693,9 @@ private fun ChatAvatarSlotMiuix(
 ) {
     val sidePadding = if (trailing) Modifier.padding(start = 8.dp) else Modifier.padding(end = 8.dp)
     if (group.isGroupEnd) {
-        // 分组末尾的气泡下方还有时间 / 已读行，头像下移让底边对齐气泡底边。
-        val hasMeta = message.isMe || message.timeLabel.isNotEmpty()
+        // 分组末尾的气泡下方还有时间 / 已读行，头像下移让底边对齐气泡底边；
+        // 关闭「显示消息时间」时该行不渲染，头像也不能再额外下移/撑高行高。
+        val hasMeta = LocalChatCustomization.current.showMessageTime && message.timeLabel.isNotEmpty()
         // 系统消息/无发送者 uid 的消息不响应点击。
         val avatarClickable = message.type != ChatMessageType.SYSTEM && message.senderUid.isNotBlank()
         val dataLineKind = LocalChatDataLineKind.current
@@ -1745,7 +1746,7 @@ private fun MessageMetaMiuix(message: ChatMessage, plusOne: Boolean = false) {
     if (timeLabel.isEmpty() && !plusOne) return
     Row(
         modifier = Modifier.padding(
-            top = 2.dp,
+            top = ChatMetaTopPadding,
             end = if (message.isMe) 4.dp else 0.dp,
             start = if (message.isMe) 0.dp else 4.dp,
         ),
@@ -1756,6 +1757,7 @@ private fun MessageMetaMiuix(message: ChatMessage, plusOne: Boolean = false) {
             Text(
                 text = timeLabel,
                 fontSize = 11.sp,
+                lineHeight = ChatMetaLineHeight,
                 color = colorScheme.onSurfaceVariantSummary,
                 maxLines = 1,
             )

@@ -59,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.material3tim.R
 import com.material3tim.data.model.ChatInfoData
 import com.material3tim.data.model.ChatItem
@@ -2953,7 +2954,11 @@ internal fun chatSubtitle(chat: ChatItem, showOnlineInGroup: Boolean = false): S
 /** 聊天页通用视觉常量（两种 UI 模式共用）。 */
 
 /** 分组末尾头像下移量：让头像底边对齐气泡底边（跳过气泡下方的时间 / 已读行）。 */
-internal val ChatAvatarMetaLift = 18.dp
+internal val ChatAvatarMetaLift = 14.dp
+
+/** 分组末尾时间行：收紧上下占位，避免每条分组末尾的时间行把气泡间距撑大。 */
+internal val ChatMetaTopPadding = 1.dp
+internal val ChatMetaLineHeight = 13.sp
 
 /** 聊天加号「相册」多选上限（自带相册 / 系统 Photo Picker / ACTION_GET_CONTENT 单次最多可选张数）。 */
 internal const val MAX_PICK_IMAGES = 9
