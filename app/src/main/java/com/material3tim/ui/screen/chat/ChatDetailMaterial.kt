@@ -3895,14 +3895,7 @@ private fun handleMessageMenuActionMaterial(
     onPlusOne: (ChatMessage) -> Unit = {},
 ) {
     when (action) {
-        MessageMenuAction.COPY -> {
-            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
-                as android.content.ClipboardManager
-            clipboard.setPrimaryClip(
-                android.content.ClipData.newPlainText("Material3Tim", message.content),
-            )
-            android.widget.Toast.makeText(context, "已复制", android.widget.Toast.LENGTH_SHORT).show()
-        }
+        MessageMenuAction.COPY -> copyMessageText(context, message)
         MessageMenuAction.REPLY -> onReply(message)
         MessageMenuAction.RECALL -> onRecall(message)
         MessageMenuAction.DELETE -> onDelete(message)

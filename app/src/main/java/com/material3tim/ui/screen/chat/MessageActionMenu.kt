@@ -1,5 +1,10 @@
 package com.material3tim.ui.screen.chat
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.util.Log
+import android.widget.Toast
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -35,8 +40,10 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntOffset
+import com.material3tim.R
 import com.material3tim.data.model.ChatMessage
 import com.material3tim.data.model.ChatMessageType
+import com.material3tim.data.model.ChatPartKind
 import com.material3tim.ui.LocalUiMode
 import com.material3tim.ui.UiMode
 import com.material3tim.ui.component.material.OffsetAnchoredExpressiveMenu
@@ -70,6 +77,7 @@ private const val RECALL_TIME_WINDOW_MS = 120_000L
 /**
  * 按消息状态过滤可见的长按菜单动作（顺序与枚举一致）：
  * - 默认全部可见；
+ * - 「复制」仅在有文本正文时可见（无文本的图片/表情/文件等不出现）；
  * - 「撤回」仅当消息有真实 msgId（非本地乐观消息）且在 2 分钟内可见，且满足其一：
  *   * 自己发的消息（TIM 原生时限内）；
  *   * 群主/管理员撤回他人消息（[canRecallOthers]，由页面按群权限查询后传入）。
@@ -93,12 +101,78 @@ internal fun visibleMessageMenuActions(
     return MessageMenuAction.entries.filter { action ->
         if (action.name in hiddenActions) return@filter false
         when (action) {
+            MessageMenuAction.COPY -> copyableMessageText(message) != null
             MessageMenuAction.RECALL -> recallVisible
             MessageMenuAction.AT_SENDER -> atSenderVisible
             MessageMenuAction.ADD_TO_FAVORITE -> addToFavoriteVisible
             else -> true
         }
     }
+}
+
+/**
+ * 图片/表情/文件等消息的占位文本：没有真实正文，不能当文本复制。
+ * 仅精确匹配整段文本，避免误伤用户真正输入的含方括号文字。
+ */
+private val MESSAGE_PLACEHOLDER_TEXTS = setOf(
+    "[图片]",
+    "[表情]",
+    "[动画表情]",
+    "[超级表情]",
+    "[消息]",
+    "[链接]",
+    "[卡片]",
+    "[语音]",
+    "[视频]",
+    "[文件]",
+    "[红包]",
+    "[聊天记录]",
+)
+
+/**
+ * 提取消息可复制的正文文本：
+ * - 多元素消息（[ChatMessage.parts]）：只取 TEXT 片段，按消息内顺序用换行拼接，图片/表情片段不参与；
+ * - 纯文本消息：回退 [ChatMessage.content]；
+ * - 图片/表情/文件/语音/视频/链接/卡片/红包/聊天记录等无文本消息返回 null（不复制占位文本）。
+ */
+internal fun copyableMessageText(message: ChatMessage): String? {
+    if (message.parts.isNotEmpty()) {
+        // 有 parts 时 content 是文本 +「[图片]」等拼出来的摘要，不能再回退 content，否则会把占位文本复制出去。
+        return message.parts
+            .asSequence()
+            .filter { it.kind == ChatPartKind.TEXT }
+            .map { it.text.trim() }
+            .filter { it.isNotEmpty() && it !in MESSAGE_PLACEHOLDER_TEXTS }
+            .joinToString("\n")
+            .takeIf { it.isNotBlank() }
+    }
+    if (message.type != ChatMessageType.TEXT) return null
+    val content = message.content.trim()
+    return content.takeIf { it.isNotEmpty() && it !in MESSAGE_PLACEHOLDER_TEXTS }
+}
+
+/**
+ * 长按菜单「复制」：把消息文本写入系统剪贴板；无文本时提示而不是复制「[图片]」等占位。
+ * 返回 true 表示已写入剪贴板。
+ */
+internal fun copyMessageText(context: Context, message: ChatMessage): Boolean {
+    val text = copyableMessageText(message)
+    if (text == null) {
+        Toast.makeText(context, R.string.chat_message_no_text_to_copy, Toast.LENGTH_SHORT).show()
+        Log.i("Material3Tim", "copy: skip msg=${message.id} type=${message.type} reason=no-text")
+        return false
+    }
+    val copied = runCatching {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            ?: return@runCatching false
+        clipboard.setPrimaryClip(ClipData.newPlainText("Material3Tim", text))
+        true
+    }.getOrDefault(false)
+    if (copied) {
+        Toast.makeText(context, R.string.chat_message_copied, Toast.LENGTH_SHORT).show()
+    }
+    Log.i("Material3Tim", "copy: msg=${message.id} type=${message.type} len=${text.length} ok=$copied")
+    return copied
 }
 
 /** 页面级提供的菜单动作处理（复制/引用/删除/转发/+1 由页面实现）。 */

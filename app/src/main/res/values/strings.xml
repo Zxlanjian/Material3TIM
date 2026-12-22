@@ -234,6 +234,8 @@
     <string name="chat_info_no_desc">暂无简介</string>
     <string name="chat_info_admin">管理员</string>
     <string name="chat_info_copied">已复制</string>
+    <string name="chat_message_copied">已复制</string>
+    <string name="chat_message_no_text_to_copy">该消息没有可复制的文本</string>
     <string name="chat_info_host_only">仅宿主内可用</string>
     <string name="chat_info_setting_failed">设置失败，请重试</string>
 
