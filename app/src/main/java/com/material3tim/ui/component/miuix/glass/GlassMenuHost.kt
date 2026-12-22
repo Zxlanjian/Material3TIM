@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.vector.ImageVector
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassPopup
@@ -88,6 +89,13 @@ class GlassMenuState {
     var horizontalAlignment: Alignment.Horizontal by mutableStateOf(Alignment.End)
         private set
 
+    /** GlassTransformPopup 的 gap（用于把面板平移到气泡上方/下方，不影响 morph 起点=锚点矩形）。 */
+    var menuGap: androidx.compose.ui.unit.Dp by mutableStateOf(androidx.compose.ui.unit.Dp.Unspecified)
+        private set
+
+    /** 菜单实测尺寸回调（气泡菜单用它把真实高度回填给 gap 计算）。 */
+    var menuOnMeasured: ((androidx.compose.ui.geometry.Size) -> Unit)? = null
+
     /** 外部关闭（空白点击 / 返回键 / 预测性返回）时通知触发方清除自己的 show 状态。 */
     private var onDismiss: (() -> Unit)? = null
 
@@ -107,6 +115,8 @@ class GlassMenuState {
         backdrop: Backdrop?,
         onDismiss: () -> Unit,
         horizontalAlignment: Alignment.Horizontal = Alignment.End,
+        gap: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp.Unspecified,
+        onMeasured: ((androidx.compose.ui.geometry.Size) -> Unit)? = null,
     ) {
         this.owner = owner
         this.anchor = anchor
@@ -114,6 +124,8 @@ class GlassMenuState {
         this.backdrop = backdrop
         this.onDismiss = onDismiss
         this.horizontalAlignment = horizontalAlignment
+        this.menuGap = gap
+        this.menuOnMeasured = onMeasured
         if (anchor == null) {
             // 兜底路径不需要形状动画，直接显示。
             pendingOpen = false
@@ -222,6 +234,8 @@ fun BoxScope.GlassMenuHost(
             anchorContent = {},
             simplified = true,
             horizontalAlignment = state.horizontalAlignment,
+            gap = if (state.menuGap == androidx.compose.ui.unit.Dp.Unspecified) 0.dp else state.menuGap,
+            onMeasured = state.menuOnMeasured,
             visuals = visuals,
         ) {
             state.entries.forEach { entry -> GlassMenuItem(entry, state) }
