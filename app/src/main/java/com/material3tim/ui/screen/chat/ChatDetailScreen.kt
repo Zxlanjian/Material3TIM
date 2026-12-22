@@ -2303,7 +2303,7 @@ private fun ChatDetailContent(
             failedMessageIds = failedLocalMessageIds,
             // 点感叹号只是打开确认弹窗，真正重发在弹窗确认后执行。
             onRetryFailedMessage = { message -> retryMessage = message },
-            showPlusOne = false,
+            showPlusOne = showDoubleTapPlusOne,
             showTopBarAvatar = showChatTopBarAvatar,
             allowImeDrag = allowImeDrag,
             onDeleteMessage = onDeleteMessage,
@@ -2371,7 +2371,7 @@ private fun ChatDetailContent(
             failedMessageIds = failedLocalMessageIds,
             // 点感叹号只是打开确认弹窗，真正重发在弹窗确认后执行。
             onRetryFailedMessage = { message -> retryMessage = message },
-            showPlusOne = false,
+            showPlusOne = showDoubleTapPlusOne,
             showTopBarAvatar = showChatTopBarAvatar,
             allowImeDrag = allowImeDrag,
             onDeleteMessage = onDeleteMessage,

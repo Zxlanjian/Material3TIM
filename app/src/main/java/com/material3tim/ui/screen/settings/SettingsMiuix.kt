@@ -215,6 +215,22 @@ fun SettingPagerMiuix(
                                 onClick = actions.onOpenCustomFeatures,
                             )
                         },
+                        CardItem("doubleTapPlusOne") {
+                            SwitchPreference(
+                                title = stringResource(R.string.settings_double_tap_plus_one),
+                                summary = stringResource(R.string.settings_double_tap_plus_one_summary),
+                                startAction = {
+                                    Icon(
+                                        imageVector = Icons.Filled.TouchApp,
+                                        contentDescription = null,
+                                        modifier = Modifier.padding(end = 6.dp),
+                                        tint = colorScheme.onBackground,
+                                    )
+                                },
+                                checked = uiState.enableDoubleTapPlusOne,
+                                onCheckedChange = actions.onSetDoubleTapPlusOne,
+                            )
+                        }
                         CardItem("chatTopBarAvatar") {
                             SwitchPreference(
                                 title = stringResource(R.string.settings_chat_top_bar_avatar),
