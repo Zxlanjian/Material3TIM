@@ -159,11 +159,17 @@ internal fun copyableMessageText(message: ChatMessage): String? {
 }
 
 /**
- * 长按菜单「复制」：把消息文本写入系统剪贴板；无文本时提示而不是复制「[图片]」等占位。
+ * 长按菜单「复制」：优先复制用户当前选中的文本（[selectedText] 非空时，如文本气泡全选或
+ * 拖动手柄调整后的选区）；没有有效选区时回退整条消息正文 [copyableMessageText]。
  * 返回 true 表示已写入剪贴板。
  */
-internal fun copyMessageText(context: Context, message: ChatMessage): Boolean {
-    val text = copyableMessageText(message)
+internal fun copyMessageText(
+    context: Context,
+    message: ChatMessage,
+    selectedText: String? = null,
+): Boolean {
+    val validSelected = selectedText?.takeIf { it.isNotBlank() }
+    val text = validSelected ?: copyableMessageText(message)
     if (text == null) {
         Toast.makeText(context, R.string.chat_message_no_text_to_copy, Toast.LENGTH_SHORT).show()
         Log.i("Material3Tim", "copy: skip msg=${message.id} type=${message.type} reason=no-text")
@@ -178,9 +184,21 @@ internal fun copyMessageText(context: Context, message: ChatMessage): Boolean {
     if (copied) {
         Toast.makeText(context, R.string.chat_message_copied, Toast.LENGTH_SHORT).show()
     }
-    Log.i("Material3Tim", "copy: msg=${message.id} type=${message.type} len=${text.length} ok=$copied")
+    Log.i(
+        "Material3Tim",
+        "copy: msg=${message.id} type=${message.type} len=${text.length} " +
+            "selected=${validSelected != null} ok=$copied",
+    )
     return copied
 }
+
+/**
+ * 页面级「文本气泡当前选中的文本」表（key = message.id）：
+ * 文本气泡把 SelectionContainer 的选区文本实时写入（空选区移除），长按菜单「复制」优先复制它；
+ * 没有有效选区时回退整段 [copyableMessageText]。
+ */
+internal val LocalMessageSelectedText =
+    compositionLocalOf<MutableMap<String, String>> { mutableMapOf() }
 
 /** 页面级提供的菜单动作处理（复制/引用/删除/转发/+1 由页面实现）。 */
 internal val LocalMessageMenuAction =
@@ -202,6 +220,10 @@ internal fun BubbleActionMenuHost(
     onDoubleTap: (() -> Unit)? = null,
     /** 气泡内可长按选字的文本区域（root 坐标）：落在这里的长按同时触发消息菜单与系统文本选择。 */
     selectableTextBounds: Map<Int, Rect> = emptyMap(),
+    /** 文本区长按超时（尚未抬手）：通知文本气泡把选区扩展为全选。 */
+    onTextLongPress: (() -> Unit)? = null,
+    /** 菜单关闭（点动作或 dismiss）后回调：用于清空文本选区状态。 */
+    onMenuClosed: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val onMenuAction = LocalMessageMenuAction.current
@@ -246,6 +268,8 @@ internal fun BubbleActionMenuHost(
     val viewConfiguration = LocalViewConfiguration.current
     var hostCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val latestSelectableTextBounds by rememberUpdatedState(selectableTextBounds)
+    val latestOnTextLongPress by rememberUpdatedState(onTextLongPress)
+    val latestOnMenuClosed by rememberUpdatedState(onMenuClosed)
     Box(
         modifier = modifier
             .onGloballyPositioned { hostCoordinates = it }
@@ -306,8 +330,10 @@ internal fun BubbleActionMenuHost(
                         )
                         if (onSelectableText) {
                             // 文本区：不消费任何指针事件，让 SelectionContainer 正常建立选区；
+                            // 长按超时立即通知文本气泡全选当前消息文本（选区高亮 + 手柄），
                             // 长按后拖动仍由它扩展选区。等抬手再弹菜单，避免菜单 Popup 抢焦点/
                             // 拦截触摸打断选区建立（松手后菜单与选区手柄同在，均可继续操作）。
+                            latestOnTextLongPress?.invoke()
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Initial)
                                 val change = event.changes.firstOrNull { it.id == down.id }
@@ -342,16 +368,24 @@ internal fun BubbleActionMenuHost(
                 actions = menuActions,
                 show = show,
                 anchor = menuAnchor,
-                onDismiss = { show = false },
-                onAction = { action -> show = false; onMenuAction(action, message) },
+                onDismiss = { show = false; latestOnMenuClosed?.invoke() },
+                onAction = { action ->
+                    show = false
+                    onMenuAction(action, message)
+                    latestOnMenuClosed?.invoke()
+                },
             )
             UiMode.Material -> MaterialBubbleMenu(
                 message = message,
                 actions = menuActions,
                 show = show,
                 pressOffset = pressOffset,
-                onDismiss = { show = false },
-                onAction = { action -> show = false; onMenuAction(action, message) },
+                onDismiss = { show = false; latestOnMenuClosed?.invoke() },
+                onAction = { action ->
+                    show = false
+                    onMenuAction(action, message)
+                    latestOnMenuClosed?.invoke()
+                },
             )
         }
     }
