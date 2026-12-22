@@ -22,6 +22,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.center
 import androidx.compose.runtime.mutableFloatStateOf
@@ -68,6 +69,7 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.clickable
@@ -114,6 +116,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.KeyboardActions
@@ -173,6 +176,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -1389,6 +1393,9 @@ private fun MessageRowMaterial(
     val isMe = message.isMe
     val selection = LocalMessageSelection.current
     val selectionActive = selection?.active == true
+    // 文本气泡内 SelectionContainer 的选区范围（root 坐标，key=文本片段下标）：
+    // 长按落在文本上让给选字，落在气泡内边距等非文本区域仍弹消息菜单。
+    val selectableTextBounds = remember(message.id) { mutableStateMapOf<Int, Rect>() }
     // +1/失败徽标固定占 26dp + 8dp 间距：开启侧边槽位时只缩减气泡最大宽度，
     // 不再挤压头像或把 +1 圆钮压成竖条。
     val hasSideSlot = (isMe && (failed || (showPlusOne && !selectionActive))) ||
@@ -1511,6 +1518,7 @@ private fun MessageRowMaterial(
                         onArkGroupNoticeClick = onArkGroupNoticeClick,
                         highlighted = message.id == locateHighlightId,
                         highlightToken = locateHighlightToken,
+                        onSelectableTextBounds = { key, bounds -> selectableTextBounds[key] = bounds },
                     )
                 } else {
                     BubbleActionMenuHost(
@@ -1518,6 +1526,7 @@ private fun MessageRowMaterial(
                         canRecallOthers = canRecallOthers,
                         canAtSender = canGroupAtSender,
                         canAddToFavorite = canAddToFavorite,
+                        selectableTextBounds = selectableTextBounds,
                     ) {
                         ChatBubbleMaterial(
                             message = message,
@@ -1528,6 +1537,7 @@ private fun MessageRowMaterial(
                             onArkGroupNoticeClick = onArkGroupNoticeClick,
                             highlighted = message.id == locateHighlightId,
                             highlightToken = locateHighlightToken,
+                            onSelectableTextBounds = { key, bounds -> selectableTextBounds[key] = bounds },
                         )
                     }
                 }
@@ -1750,6 +1760,7 @@ private fun ChatBubbleMaterial(
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
     highlighted: Boolean = false,
     highlightToken: Int = 0,
+    onSelectableTextBounds: (Int, Rect) -> Unit = { _, _ -> },
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val isMe = message.isMe
@@ -1770,9 +1781,9 @@ private fun ChatBubbleMaterial(
     }
     if (message.parts.isNotEmpty()) {
         // 多元素消息（文本+表情+图片混排）：按 parts 顺序渲染，避免只显示第一个元素丢图。
-        MultiPartBubbleMaterial(message, container, content, position, isCustomBubbleColor, highlightModifier)
+        MultiPartBubbleMaterial(message, container, content, position, isCustomBubbleColor, highlightModifier, onSelectableTextBounds)
     } else when (message.type) {
-        ChatMessageType.TEXT -> TextBubbleMaterial(message, container, content, position, highlightModifier)
+        ChatMessageType.TEXT -> TextBubbleMaterial(message, container, content, position, highlightModifier, onSelectableTextBounds)
         ChatMessageType.IMAGE -> ImageBubbleMaterial(message, position, container, content, isCustomBubbleColor, highlightModifier)
         ChatMessageType.FILE -> FileBubbleMaterial(
             message = message,
@@ -1891,6 +1902,7 @@ private fun TextBubbleMaterial(
     content: Color,
     position: ChatBubblePosition,
     modifier: Modifier = Modifier,
+    onSelectableTextBounds: (Int, Rect) -> Unit = { _, _ -> },
 ) {
     val messageBodyStyle = customMessageTextStyle(MaterialTheme.typography.bodyLarge)
     Surface(
@@ -2008,14 +2020,21 @@ private fun TextBubbleMaterial(
 
                 }
             } else {
-                Text(
-                    text = linkifyContent(
-                        message.content,
-                        if (message.isMe) content else MaterialTheme.colorScheme.primary,
-                    ),
-                    style = messageBodyStyle,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                )
+                Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
+                    SelectionContainer(
+                        modifier = Modifier.onGloballyPositioned {
+                            onSelectableTextBounds(0, it.boundsInRoot())
+                        },
+                    ) {
+                        Text(
+                            text = linkifyContent(
+                                message.content,
+                                if (message.isMe) content else MaterialTheme.colorScheme.primary,
+                            ),
+                            style = messageBodyStyle,
+                        )
+                    }
+                }
             }
         }
     }
@@ -2032,6 +2051,7 @@ private fun InlinePartsBubbleMaterial(
     parts: List<ChatPart> = message.parts,
     facePlayToken: Int = 0,
     modifier: Modifier = Modifier,
+    onSelectableTextBounds: (Int, Rect) -> Unit = { _, _ -> },
 ) {
     val annotated = remember(parts) {
         buildAnnotatedString {
@@ -2105,13 +2125,20 @@ private fun InlinePartsBubbleMaterial(
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.ui.platform.LocalUriHandler provides uriHandler,
         ) {
-            Text(
-                text = annotated,
-                inlineContent = inlineContent,
-                style = customMessageTextStyle(MaterialTheme.typography.bodyLarge),
-                color = content,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-            )
+            Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
+                SelectionContainer(
+                    modifier = Modifier.onGloballyPositioned {
+                        onSelectableTextBounds(0, it.boundsInRoot())
+                    },
+                ) {
+                    Text(
+                        text = annotated,
+                        inlineContent = inlineContent,
+                        style = customMessageTextStyle(MaterialTheme.typography.bodyLarge),
+                        color = content,
+                    )
+                }
+            }
         }
     }
 }
@@ -2128,6 +2155,7 @@ private fun MultiPartBubbleMaterial(
     position: ChatBubblePosition,
     isCustomBubbleColor: Boolean = false,
     modifier: Modifier = Modifier,
+    onSelectableTextBounds: (Int, Rect) -> Unit = { _, _ -> },
 ) {
     val navigator = LocalNavigator.current
     val imageLauncher = LocalChatImageLauncher.current
@@ -2158,7 +2186,15 @@ private fun MultiPartBubbleMaterial(
             it.kind == ChatPartKind.IMAGE && !it.isSystemFace && !it.isSuperEmoji
         }
     ) {
-        InlinePartsBubbleMaterial(message, container, content, position, uriHandler, modifier = modifier)
+        InlinePartsBubbleMaterial(
+            message = message,
+            container = container,
+            content = content,
+            position = position,
+            uriHandler = uriHandler,
+            modifier = modifier,
+            onSelectableTextBounds = onSelectableTextBounds,
+        )
         return
     }
     Surface(
@@ -2176,14 +2212,20 @@ private fun MultiPartBubbleMaterial(
             ) {
                 message.parts.forEachIndexed { partIndex, part ->
                     when (part.kind) {
-                        ChatPartKind.TEXT -> Text(
-                            text = linkifyContent(
-                                part.text,
-                                if (message.isMe) content else colorScheme.primary,
-                            ),
-                            style = customMessageTextStyle(MaterialTheme.typography.bodyLarge),
-                            color = content,
-                        )
+                        ChatPartKind.TEXT -> SelectionContainer(
+                            modifier = Modifier.onGloballyPositioned {
+                                onSelectableTextBounds(partIndex, it.boundsInRoot())
+                            },
+                        ) {
+                            Text(
+                                text = linkifyContent(
+                                    part.text,
+                                    if (message.isMe) content else colorScheme.primary,
+                                ),
+                                style = customMessageTextStyle(MaterialTheme.typography.bodyLarge),
+                                color = content,
+                            )
+                        }
                         ChatPartKind.IMAGE -> {
                             val emojiPart = part.emojiImage
                             val rawRatio = if (part.imageWidth > 0 && part.imageHeight > 0) {

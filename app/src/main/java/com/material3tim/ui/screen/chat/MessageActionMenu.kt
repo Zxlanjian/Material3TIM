@@ -29,6 +29,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -37,8 +38,11 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntOffset
 import com.material3tim.R
 import com.material3tim.data.model.ChatMessage
@@ -193,6 +197,8 @@ internal fun BubbleActionMenuHost(
     canAddToFavorite: Boolean = false,
     /** 开启「双击加一」时：双击气泡触发 +1（与长按菜单的 +1 一致）。 */
     onDoubleTap: (() -> Unit)? = null,
+    /** 气泡内可长按选字的文本区域（root 坐标）：落在这里的长按让给 SelectionContainer，不抢菜单。 */
+    selectableTextBounds: Map<Int, Rect> = emptyMap(),
     content: @Composable () -> Unit,
 ) {
     val onMenuAction = LocalMessageMenuAction.current
@@ -235,8 +241,11 @@ internal fun BubbleActionMenuHost(
         )
     }
     val viewConfiguration = LocalViewConfiguration.current
+    var hostCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val latestSelectableTextBounds by rememberUpdatedState(selectableTextBounds)
     Box(
         modifier = modifier
+            .onGloballyPositioned { hostCoordinates = it }
             .pointerInput(message.id) {
                 // 用 Initial pass 自己检测长按：图片/视频/聊天记录等子组件自带 clickable，
                 // 普通 detectTapGestures 会被子组件消费掉，这里保证所有气泡都能长按。
@@ -245,6 +254,14 @@ internal fun BubbleActionMenuHost(
                         requireUnconsumed = false,
                         pass = PointerEventPass.Initial,
                     )
+                    // 文本气泡：手指落在可选文本上时把长按完全让给 SelectionContainer（出现选区手柄/复制工具栏），
+                    // 仅气泡内边距等非文本区域继续触发消息菜单。这里不消费事件，awaitEachGesture 结束后自然等待抬手。
+                    val downInRoot = hostCoordinates?.localToRoot(down.position)
+                    if (downInRoot != null &&
+                        latestSelectableTextBounds.values.any { it.contains(downInRoot) }
+                    ) {
+                        return@awaitEachGesture
+                    }
                     var movedBeyondSlop = false
                     val releasedBeforeLongPress = withTimeoutOrNull(
                         viewConfiguration.longPressTimeoutMillis,
