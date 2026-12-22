@@ -1324,7 +1324,7 @@ internal fun ChatMessageItemMaterial(
             SystemMessageMaterial(
                 text = message.content,
                 onClick = if (message.content.contains("撤回")) {
-                    LocalRecalledTipClick.current
+                    LocalRecalledTipClick.current?.let { callback -> { callback(message) } }
                 } else {
                     null
                 },

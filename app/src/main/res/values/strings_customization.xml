@@ -41,7 +41,7 @@
     <string name="custom_poke_gray_text">显示戳一戳灰字</string>
     <string name="custom_poke_gray_text_summary">在聊天记录中显示「戳了戳」灰色提示</string>
     <string name="custom_recall_reedit">撤回后重新编辑</string>
-    <string name="custom_recall_reedit_summary">撤回自己发送的文字消息后，把原内容放回输入框继续编辑</string>
+    <string name="custom_recall_reedit_summary">撤回自己发送的消息后，点击「你撤回了一条消息」提示可把原内容（含图片）恢复到输入框继续编辑</string>
     <string name="custom_anti_recall">防撤回消息</string>
     <string name="custom_anti_recall_summary">保留被撤回的原消息；点击「消息已撤回」可回到原消息，找不到时提示失败</string>
     <string name="custom_slider_edit_title">修改数值</string>

@@ -66,7 +66,7 @@ data class ChatCustomizationState(
     val pokeAvatarDoubleTap: Boolean = true,
     /** 显示戳一戳灰字。 */
     val showPokeGrayText: Boolean = true,
-    /** 撤回自己消息后把原文本放回输入框继续编辑。 */
+    /** 撤回自己消息后，点击撤回提示可把原消息（文本/图片）恢复到输入框继续编辑。 */
     val recallReedit: Boolean = true,
     /** 防撤回消息：保留原消息，点击「已撤回」可回到原消息。 */
     val antiRecall: Boolean = true,
