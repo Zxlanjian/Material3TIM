@@ -458,6 +458,15 @@ fun CustomFeaturesMaterial(custom: ChatCustomizationState) {
                     },
                     {
                         SegmentedSwitchItem(
+                            title = stringResource(R.string.custom_menu_copy_image),
+                            checked = "COPY_IMAGE" !in custom.hiddenMenuActions,
+                            onCheckedChange = { visible ->
+                                ChatCustomizationStore.setMenuActionVisible("COPY_IMAGE", visible)
+                            },
+                        )
+                    },
+                    {
+                        SegmentedSwitchItem(
                             title = stringResource(R.string.custom_menu_forward),
                             checked = "FORWARD" !in custom.hiddenMenuActions,
                             onCheckedChange = { visible ->

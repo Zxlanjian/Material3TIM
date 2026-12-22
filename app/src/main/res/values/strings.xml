@@ -201,6 +201,12 @@
     <string name="chat_image_save">保存图片</string>
     <string name="chat_image_saved">图片已保存到相册</string>
     <string name="chat_image_save_failed">保存失败</string>
+    <string name="chat_image_copy">复制图片</string>
+    <string name="chat_image_copied">已复制图片</string>
+    <string name="chat_image_copy_failed">复制图片失败</string>
+    <string name="chat_image_paste">粘贴图片</string>
+    <string name="chat_image_pasted">已粘贴图片</string>
+    <string name="chat_image_paste_failed">粘贴图片失败</string>
     <string name="chat_video_missing">视频暂时无法播放</string>
     <string name="chat_video_cannot_play">视频暂无法播放</string>
     <string name="chat_video_loading">正在获取视频…</string>

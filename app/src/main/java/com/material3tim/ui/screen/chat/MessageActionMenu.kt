@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 internal enum class MessageMenuAction(val label: String, val icon: ImageVector) {
     PLUS_ONE("+1", Icons.Filled.AddReaction),
     COPY("复制", Icons.Filled.ContentCopy),
+    COPY_IMAGE("复制图片", Icons.Filled.ContentCopy),
     FORWARD("转发", Icons.Filled.Share),
     MULTI_SELECT("多选", Icons.Filled.Checklist),
     REPLY("引用", Icons.AutoMirrored.Filled.Reply),
@@ -82,6 +83,7 @@ private const val RECALL_TIME_WINDOW_MS = 120_000L
  * 按消息状态过滤可见的长按菜单动作（顺序与枚举一致）：
  * - 默认全部可见；
  * - 「复制」仅在有文本正文时可见（无文本的图片/表情/文件等不出现）；
+ * - 「复制图片」仅当消息含可复制的普通图片（图片消息 imagePath，或多元素消息中的普通 IMAGE 片段）时可见；
  * - 「撤回」仅当消息有真实 msgId（非本地乐观消息）且在 2 分钟内可见，且满足其一：
  *   * 自己发的消息（TIM 原生时限内）；
  *   * 群主/管理员撤回他人消息（[canRecallOthers]，由页面按群权限查询后传入）。
@@ -106,6 +108,7 @@ internal fun visibleMessageMenuActions(
         if (action.name in hiddenActions) return@filter false
         when (action) {
             MessageMenuAction.COPY -> copyableMessageText(message) != null
+            MessageMenuAction.COPY_IMAGE -> copyableMessageImagePath(message) != null
             MessageMenuAction.RECALL -> recallVisible
             MessageMenuAction.AT_SENDER -> atSenderVisible
             MessageMenuAction.ADD_TO_FAVORITE -> addToFavoriteVisible

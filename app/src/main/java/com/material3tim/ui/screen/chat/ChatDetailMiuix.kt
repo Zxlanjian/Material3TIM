@@ -101,6 +101,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.contextmenu.builder.item
+import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
@@ -2959,6 +2961,9 @@ private fun ChatInputBarMiuix(
     onStartVoiceRecord: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val appContext = context.applicationContext ?: context
+    val scope = rememberCoroutineScope()
+    val pasteImageLabel = stringResource(R.string.chat_image_paste)
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     // 输入框聚焦态：down 重请求键盘的门槛（仅「已聚焦但键盘被系统收起」才请求）。
@@ -3066,17 +3071,23 @@ private fun ChatInputBarMiuix(
             BasicTextField(
                 value = composer.textValue,
                 onValueChange = { newValue ->
-                    // 输入 @ 唤起成员面板前先收起键盘（同 Material 版本）。
-                    val willOpenAt = isGroup &&
-                        (newValue.text.endsWith("@") || newValue.text.endsWith("＠")) &&
-                        newValue.text.length > composer.text.length
-                    if (willOpenAt) {
-                        // 保留 hide；同时清焦点，避免「focused 但 IME 已关」的坏状态
-                        // （系统 HIDE_SAME_WINDOW_FOCUSED_WITHOUT_EDITOR 后不再有 onRequestShow）。
-                        keyboardController?.hide()
-                        focusManager.clearFocus()
+                    // 兜底：部分输入法把剪贴板图片以 content URI 文本粘贴进输入框；
+                    // 不把 URI 写进文本，改为加入待发送图片预览。
+                    if (looksLikeClipboardImageUriPaste(appContext, composer.text, newValue.text)) {
+                        scope.launch { stageClipboardImageToComposer(appContext, composer) }
+                    } else {
+                        // 输入 @ 唤起成员面板前先收起键盘（同 Material 版本）。
+                        val willOpenAt = isGroup &&
+                            (newValue.text.endsWith("@") || newValue.text.endsWith("＠")) &&
+                            newValue.text.length > composer.text.length
+                        if (willOpenAt) {
+                            // 保留 hide；同时清焦点，避免「focused 但 IME 已关」的坏状态
+                            // （系统 HIDE_SAME_WINDOW_FOCUSED_WITHOUT_EDITOR 后不再有 onRequestShow）。
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                        }
+                        composer.onValueChange(newValue, isGroup)
                     }
-                    composer.onValueChange(newValue, isGroup)
                 },
                 modifier = Modifier
                     .weight(1f)
@@ -3118,6 +3129,15 @@ private fun ChatInputBarMiuix(
                             Modifier
                         },
                     )
+                    // 文本选择菜单追加「粘贴图片」：剪贴板含图片时点击即把图片加入待发送预览。
+                    .appendTextContextMenuComponents {
+                        if (hasClipboardImage(appContext)) {
+                            item(key = "clipboard_image", label = pasteImageLabel) { session ->
+                                session.close()
+                                scope.launch { stageClipboardImageToComposer(appContext, composer) }
+                            }
+                        }
+                    }
                     .onFocusChanged { focusState ->
                         inputFocused = focusState.isFocused
                         if (focusState.isFocused) {
@@ -3667,6 +3687,7 @@ private fun handleMessageMenuAction(
 ) {
     when (action) {
         MessageMenuAction.COPY -> copyMessageText(context, message)
+        MessageMenuAction.COPY_IMAGE -> copyMessageImageToClipboard(context, message)
         MessageMenuAction.REPLY -> onReply(message)
         MessageMenuAction.RECALL -> onRecall(message)
         MessageMenuAction.DELETE -> onDelete(message)

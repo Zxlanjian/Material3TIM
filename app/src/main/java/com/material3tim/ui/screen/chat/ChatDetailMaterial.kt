@@ -116,6 +116,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.contextmenu.builder.item
+import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
@@ -3020,6 +3022,9 @@ private fun ChatInputBarMaterial(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
+    val appContext = context.applicationContext ?: context
+    val scope = rememberCoroutineScope()
+    val pasteImageLabel = stringResource(R.string.chat_image_paste)
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val hideVoice = LocalChatCustomization.current.hideVoiceButton
@@ -3115,20 +3120,26 @@ private fun ChatInputBarMaterial(
                 BasicTextField(
                     value = composer.textValue,
                     onValueChange = { newValue ->
-                        // 输入 @ 唤起成员面板前先收起键盘：避免 ModalBottomSheet Dialog
-                        // 抢焦点时 IME 闪烁（M3E），同时修复 Miuix overlay 不关键盘的问题。
-                        val willOpenAt = isGroup &&
-                            (newValue.text.endsWith("@") || newValue.text.endsWith("＠")) &&
-                            newValue.text.length > composer.text.length
-                        if (willOpenAt) {
-                            // 保留 hide；同时清焦点——只 hide 不清焦点会进入
-                            // 「focused 但 IME 已关」坏状态（系统 HIDE_SAME_WINDOW_FOCUSED_WITHOUT_EDITOR），
-                            // 之后点击输入框无 focus 变化就不会重新请求 IME。
-                            keyboardController?.hide()
-                            focusManager.clearFocus()
-                            imeController.hideIme("panel")
+                        // 兜底：部分输入法把剪贴板图片以 content URI 文本粘贴进输入框；
+                        // 不把 URI 写进文本，改为加入待发送图片预览。
+                        if (looksLikeClipboardImageUriPaste(appContext, composer.text, newValue.text)) {
+                            scope.launch { stageClipboardImageToComposer(appContext, composer) }
+                        } else {
+                            // 输入 @ 唤起成员面板前先收起键盘：避免 ModalBottomSheet Dialog
+                            // 抢焦点时 IME 闪烁（M3E），同时修复 Miuix overlay 不关键盘的问题。
+                            val willOpenAt = isGroup &&
+                                (newValue.text.endsWith("@") || newValue.text.endsWith("＠")) &&
+                                newValue.text.length > composer.text.length
+                            if (willOpenAt) {
+                                // 保留 hide；同时清焦点——只 hide 不清焦点会进入
+                                // 「focused 但 IME 已关」坏状态（系统 HIDE_SAME_WINDOW_FOCUSED_WITHOUT_EDITOR），
+                                // 之后点击输入框无 focus 变化就不会重新请求 IME。
+                                keyboardController?.hide()
+                                focusManager.clearFocus()
+                                imeController.hideIme("panel")
+                            }
+                            composer.onValueChange(newValue, isGroup)
                         }
-                        composer.onValueChange(newValue, isGroup)
                     },
                     modifier = Modifier
                         .weight(1f)
@@ -3179,6 +3190,15 @@ private fun ChatInputBarMaterial(
                                 Modifier
                             },
                         )
+                        // 文本选择菜单追加「粘贴图片」：剪贴板含图片时点击即把图片加入待发送预览。
+                        .appendTextContextMenuComponents {
+                            if (hasClipboardImage(appContext)) {
+                                item(key = "clipboard_image", label = pasteImageLabel) { session ->
+                                    session.close()
+                                    scope.launch { stageClipboardImageToComposer(appContext, composer) }
+                                }
+                            }
+                        }
                     .onFocusChanged { focusState ->
                         inputFocused = focusState.isFocused
                         if (focusState.isFocused) {
@@ -3938,6 +3958,7 @@ private fun handleMessageMenuActionMaterial(
 ) {
     when (action) {
         MessageMenuAction.COPY -> copyMessageText(context, message)
+        MessageMenuAction.COPY_IMAGE -> copyMessageImageToClipboard(context, message)
         MessageMenuAction.REPLY -> onReply(message)
         MessageMenuAction.RECALL -> onRecall(message)
         MessageMenuAction.DELETE -> onDelete(message)
