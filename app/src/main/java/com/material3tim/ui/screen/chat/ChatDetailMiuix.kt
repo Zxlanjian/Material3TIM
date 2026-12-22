@@ -2628,12 +2628,22 @@ private fun FileBubbleMiuix(
                 .background(iconBackground),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = MiuixIcons.Symbol.File.toImageVector(),
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(20.dp),
-            )
+            val thumbBitmap = rememberLocalImage(message.fileThumbPath, maxDimension = 256)
+            if (thumbBitmap != null) {
+                Image(
+                    bitmap = thumbBitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(
+                    imageVector = MiuixIcons.Symbol.File.toImageVector(),
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.widthIn(max = 190.dp)) {

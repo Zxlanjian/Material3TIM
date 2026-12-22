@@ -9517,6 +9517,10 @@ internal object TimBridge {
             imageHeight = described.imageHeight,
             isEmojiImage = described.emojiImage,
             mediaPath = described.mediaPath,
+            fileThumbPath = described.fileThumbPath,
+            fileThumbWidth = described.fileThumbWidth,
+            fileThumbHeight = described.fileThumbHeight,
+            fileCanOnlinePreview = described.fileCanOnlinePreview,
             timeSeparator = null,
             timestampMs = timeMillis,
             chatRecordTitle = described.recordTitle,
@@ -9602,6 +9606,10 @@ internal object TimBridge {
         val elementId: Long = 0,
         val downloadProgress: Int = -1,
         val transferStatus: Int = -1,
+        val fileThumbPath: String? = null,
+        val fileThumbWidth: Int = 0,
+        val fileThumbHeight: Int = 0,
+        val fileCanOnlinePreview: Boolean = false,
         val arkApp: String = "",
         val arkSource: String = "",
         val arkTitle: String = "",
@@ -12124,6 +12132,19 @@ internal object TimBridge {
                         ?.toInt() ?: -1
                     val transferStatus =
                         (file?.let { invokeGetter(it, "getTransferStatus") } as? Number)?.toInt() ?: -1
+                    val thumbPath = file?.let { fe ->
+                        val thumbs = invokeGetter(fe, "getPicThumbPath") as? Map<*, *>
+                        thumbs?.entries
+                            ?.sortedByDescending { (it.key as? Number)?.toInt() ?: 0 }
+                            ?.mapNotNull { (it.value as? String)?.takeIf { p -> pathUsable(p) } }
+                            ?.firstOrNull()
+                    }
+                    val thumbW = (file?.let { invokeGetter(it, "getPicWidth") } as? Number)?.toInt() ?: 0
+                    val thumbH = (file?.let { invokeGetter(it, "getPicHeight") } as? Number)?.toInt() ?: 0
+                    val canPreview = fileOnlinePreviewSupported(name)
+                    if (thumbPath != null) {
+                        Log.i(TAG, "file: thumb msg=$msgId path=${thumbPath.take(100)}")
+                    }
                     return ElementInfo(
                         type = ChatMessageType.FILE,
                         content = name,
@@ -12132,6 +12153,10 @@ internal object TimBridge {
                         elementId = fileElementId,
                         downloadProgress = progress,
                         transferStatus = transferStatus,
+                        fileThumbPath = thumbPath,
+                        fileThumbWidth = thumbW,
+                        fileThumbHeight = thumbH,
+                        fileCanOnlinePreview = canPreview,
                     )
                 }
                 ELEMENT_TYPE_WALLET -> {
@@ -12301,6 +12326,19 @@ internal object TimBridge {
                     val progress = (file?.let { invokeGetter(it, "getProgress") } as? Number)?.toInt() ?: -1
                     val transferStatus =
                         (file?.let { invokeGetter(it, "getTransferStatus") } as? Number)?.toInt() ?: -1
+                    val thumbPath = file?.let { fe ->
+                        val thumbs = invokeGetter(fe, "getPicThumbPath") as? Map<*, *>
+                        thumbs?.entries
+                            ?.sortedByDescending { (it.key as? Number)?.toInt() ?: 0 }
+                            ?.mapNotNull { (it.value as? String)?.takeIf { p -> pathUsable(p) } }
+                            ?.firstOrNull()
+                    }
+                    val thumbW = (file?.let { invokeGetter(it, "getPicWidth") } as? Number)?.toInt() ?: 0
+                    val thumbH = (file?.let { invokeGetter(it, "getPicHeight") } as? Number)?.toInt() ?: 0
+                    val canPreview = fileOnlinePreviewSupported(name)
+                    if (thumbPath != null) {
+                        Log.i(TAG, "file: thumb msg=$msgId path=${thumbPath.take(100)}")
+                    }
                     return ElementInfo(
                         type = ChatMessageType.FILE,
                         content = name,
@@ -12309,6 +12347,10 @@ internal object TimBridge {
                         elementId = fileElementId,
                         downloadProgress = progress,
                         transferStatus = transferStatus,
+                        fileThumbPath = thumbPath,
+                        fileThumbWidth = thumbW,
+                        fileThumbHeight = thumbH,
+                        fileCanOnlinePreview = canPreview,
                     )
                 }
 
@@ -13061,6 +13103,16 @@ internal object TimBridge {
             label == "昨天" -> "昨天 $clock"
             else -> "$label $clock"
         }
+    }
+
+    /** TIM 文档在线预览支持的常见扩展名白名单（TroopDocsPreviewUtils 配置的离线近似）。 */
+    private val OnlinePreviewExts = setOf(
+        "doc", "docx", "xls", "xlsx", "ppt", "pptx", "pdf", "txt", "md", "csv", "rtf", "xmind", "ofd",
+    )
+
+    private fun fileOnlinePreviewSupported(fileName: String): Boolean {
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        return ext.isNotEmpty() && ext in OnlinePreviewExts
     }
 
     private fun formatFileSize(bytes: Long): String = when {

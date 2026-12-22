@@ -176,6 +176,12 @@ data class ChatMessage(
     val downloadProgress: Int = -1,
     /** FileElement.transferStatus（文件传输状态；-1=未知）。UI 可判断暂停/进行中/完成。 */
     val transferStatus: Int = -1,
+    /** 文件消息预览图本地路径（TIM FileElement.picThumbPath 最优档位）。 */
+    val fileThumbPath: String? = null,
+    val fileThumbWidth: Int = 0,
+    val fileThumbHeight: Int = 0,
+    /** 该文件是否支持 TIM 在线预览（按 TIM 文档预览白名单与类型判断）。 */
+    val fileCanOnlinePreview: Boolean = false,
     /** 多元素混排消息的片段（文本+表情+图片等）；空列表表示按单元素（type/content/imagePath）渲染。 */
     val parts: List<ChatPart> = emptyList(),
     /** 机器人 Markdown 消息原文（MarkdownElement.content）：非空时气泡按 Markdown 渲染。 */
