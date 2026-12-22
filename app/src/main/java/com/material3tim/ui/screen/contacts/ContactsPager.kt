@@ -13,7 +13,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.width
@@ -36,12 +35,13 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.material3tim.data.model.ContactItem
@@ -208,12 +208,13 @@ private val pinyinBoundaries: List<Pair<Int, Char>> by lazy {
 /**
  * 索引条占用宽度：列表内容左右两侧各留这么多，保证左右留白对称且不遮住索引条。
  *
- * 索引条本体宽 24dp + 2dp 右边距，字母/顶部图标居中（距屏幕右缘 14dp），13dp 图标
- * 最左到右缘 20.5dp，24dp 留白刚好容纳可见内容；索引条触摸区宽 24dp，不占布局。
+ * 内容卡片右缘距屏幕右缘 24dp，索引条本体宽 20dp + 2dp 右边距，字母/顶部图标居中
+ * （中心距屏幕右缘 12dp，正好落在卡片与屏幕边缘空隙的中点），13dp 图标最左到右缘 18.5dp，
+ * 24dp 留白刚好容纳可见内容；索引条触摸区宽 20dp，不占布局。
  */
 internal val IndexBarReservedEnd = 24.dp
 
-private val IndexBarWidth = 24.dp
+private val IndexBarWidth = 20.dp
 private val IndexBarItemHeight = 14.dp
 private val IndexBarTopIconSize = 13.dp
 private val IndexBarBubbleSize = 48.dp
@@ -252,7 +253,13 @@ internal fun ContactsIndexBar(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val itemHeightPx = with(density) { IndexBarItemHeight.toPx() }
+    // 气泡中心相对索引条中心的横向偏移（负值 = 向左弹出，右侧留出 IndexBarBubbleGap）。
+    val bubbleCenterOffsetXPx = with(density) {
+        -(IndexBarWidth / 2 + IndexBarBubbleGap + IndexBarBubbleSize / 2).toPx()
+    }
     var barHeightPx by remember { mutableIntStateOf(0) }
+    // 每次松手递增；用于丢弃上一次松手排队的延迟清空，避免快速连按时提前清掉气泡内容。
+    val gestureToken = remember { intArrayOf(0) }
     val bubbleTextStyle = remember(textStyle) {
         textStyle.copy(fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold)
     }
@@ -300,9 +307,11 @@ internal fun ContactsIndexBar(
                         }
                     } finally {
                         pressedIndex = -1
+                        val token = ++gestureToken[0]
                         scope.launch {
-                            delay(220)
-                            if (pressedIndex < 0) bubbleIndex = -1
+                            // 延迟略长于退出动画（180ms），保证淡出期间气泡内容不被清空。
+                            delay(260)
+                            if (gestureToken[0] == token && pressedIndex < 0) bubbleIndex = -1
                         }
                     }
                 }
@@ -334,26 +343,32 @@ internal fun ContactsIndexBar(
                 }
             }
         }
-        // 大号字母提示气泡：贴在索引条左侧并跟随当前项纵向位置，松手后淡出。
+        // 大号字母提示气泡：贴在索引条左侧并跟随当前项纵向位置，松手后淡出缩回。
+        // 自定义 layout 用无约束测量气泡并以 0 尺寸上报：外层索引条只有 IndexBarWidth 宽，
+        // 若让 AnimatedVisibility 在父约束内测量，requiredSize 的 48dp 气泡会被压成窄条并裁切。
+        // 0 尺寸子项由 Box 的 contentAlignment=Center 定位在索引条中心，placement 以该中心为原点。
         AnimatedVisibility(
             visible = pressedIndex >= 0,
-            enter = fadeIn(tween(90)) + scaleIn(initialScale = 0.72f, animationSpec = tween(120)),
-            exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.86f, animationSpec = tween(160)),
-            modifier = Modifier
-                .align(Alignment.Center)
-                .offset {
-                    val index = bubbleIndex.coerceAtLeast(0)
-                    val totalHeight = if (barHeightPx > 0) {
-                        barHeightPx.toFloat()
-                    } else {
-                        entries.size * itemHeightPx
+            enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.72f, animationSpec = tween(140)),
+            exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.86f, animationSpec = tween(180)),
+            modifier = Modifier.layout { measurable, _ ->
+                val placeable = measurable.measure(Constraints())
+                val totalHeight = if (barHeightPx > 0) {
+                    barHeightPx.toFloat()
+                } else {
+                    entries.size * itemHeightPx
+                }
+                val index = bubbleIndex.coerceAtLeast(0)
+                layout(0, 0) {
+                    if (placeable.width > 0 && placeable.height > 0) {
+                        val centerY = (index + 0.5f) * (totalHeight / entries.size)
+                        placeable.place(
+                            x = (bubbleCenterOffsetXPx - placeable.width / 2f).roundToInt(),
+                            y = (centerY - totalHeight / 2f - placeable.height / 2f).roundToInt(),
+                        )
                     }
-                    val centerY = (index + 0.5f) * (totalHeight / entries.size)
-                    IntOffset(
-                        x = -(IndexBarWidth / 2f + IndexBarBubbleGap + IndexBarBubbleSize / 2f).roundToPx(),
-                        y = (centerY - totalHeight / 2f).roundToInt(),
-                    )
-                },
+                }
+            },
         ) {
             Box(
                 modifier = Modifier
@@ -370,6 +385,8 @@ internal fun ContactsIndexBar(
                         text = bubbleEntry.toString(),
                         style = bubbleTextStyle,
                         color = bubbleContentColor,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
