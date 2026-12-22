@@ -33,12 +33,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.material3tim.R
 import com.material3tim.data.model.ContactItem
+import com.material3tim.data.repository.ChatCustomizationStore
 import com.material3tim.ui.component.ChatAvatar
 import com.material3tim.ui.component.SearchStatus
 import com.material3tim.ui.component.miuix.SearchBarFake
@@ -153,6 +156,9 @@ fun ContactsPagerMiuix(
     // Phase 2b：页面级 Glass 采样 backdrop；关闭模糊/无 runtime shader 时 null → 纯色回退。
     val backdrop = rememberPageBackdrop(enableBlur)
     val lazyListState = rememberLazyListState()
+    val chatCustom by ChatCustomizationStore.state.collectAsState()
+    // 「消息页搜索跟随卡片滑动」开关同步控制联系人页：开启时搜索栏作为列表首项跟随滚动。
+    val followListSearch = chatCustom.homeSearchFollowList
 
     // 右上角加号菜单：Glass 风格走 morph 菜单，Original 风格走普通 miuix 下拉菜单。
     var plusMenuExpanded by remember { mutableStateOf(false) }
@@ -203,8 +209,10 @@ fun ContactsPagerMiuix(
     )
 
     // 列表槽位与 LazyColumn 实际 item 顺序一一对应，用于索引条定位与当前字母高亮。
-    val slots = remember(pinned, groups) {
+    val slots = remember(pinned, groups, followListSearch) {
         buildList {
+            // 搜索栏作为列表首项时整体下标后移 1（索引条定位与高亮按真实 item 下标计算）。
+            if (followListSearch) add("contacts_search_bar")
             add("special_header")
             add("special_card_0")
             add("special_card_1")
@@ -282,6 +290,8 @@ fun ContactsPagerMiuix(
                     }
                 },
                 bottomContent = {
+                    // 搜索栏跟随列表时，顶栏不再固定显示搜索栏（与消息页同款）。
+                    if (!followListSearch) {
                             Box(
                                 modifier = Modifier
                                     .alpha(if (searchStatus.isCollapsed()) 1f else 0f)
@@ -312,6 +322,7 @@ fun ContactsPagerMiuix(
                                     searchBarTopPadding = dynamicTopPadding,
                                 )
                             }
+                    }
                 },
             )
         },
@@ -397,6 +408,39 @@ fun ContactsPagerMiuix(
                     ),
                     overscrollEffect = null,
                 ) {
+                    if (followListSearch) {
+                        // 搜索栏作为列表首项：跟随联系人卡片一起上下滑动，不再固定顶栏（与消息页同款）。
+                        item(key = "contacts_search_bar") {
+                            // 记录胶囊当前窗口位置：点击展开搜索浮层时从该位置起展开（与顶栏搜索栏 offsetY 同语义）。
+                            val barOffsetY = remember { mutableStateOf(0.dp) }
+                            val latestSearchStatus by rememberUpdatedState(searchStatus)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onGloballyPositioned { coordinates ->
+                                        val newOffsetY = with(density) {
+                                            coordinates.positionInWindow().y.toDp()
+                                        }
+                                        if (barOffsetY.value != newOffsetY) barOffsetY.value = newOffsetY
+                                    }
+                                    .pointerInput(Unit) {
+                                        detectTapGestures {
+                                            onSearchStatusChange(
+                                                latestSearchStatus.copy(
+                                                    current = SearchStatus.Status.EXPANDING,
+                                                    offsetY = barOffsetY.value,
+                                                )
+                                            )
+                                        }
+                                    },
+                            ) {
+                                SearchBarFake(
+                                    label = stringResource(R.string.contacts_search_hint),
+                                    searchBarTopPadding = 4.dp,
+                                )
+                            }
+                        }
+                    }
                     item(key = "special_header") {
                         Text(
                             text = stringResource(R.string.contacts_special),
