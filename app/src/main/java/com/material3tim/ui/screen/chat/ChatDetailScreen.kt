@@ -1589,7 +1589,7 @@ private fun ChatDetailContent(
                         senderSeed = 0,
                         isMe = true,
                         type = ChatMessageType.SYSTEM,
-                        content = "你戳了戳对方",
+                        content = "我戳了戳${chat.name.ifBlank { "对方" }}",
                         timeLabel = java.text.SimpleDateFormat(
                             "HH:mm",
                             java.util.Locale.getDefault(),
@@ -1597,6 +1597,7 @@ private fun ChatDetailContent(
                         timestampMs = now,
                         isPoke = true,
                         pokeAction = "戳了戳",
+                        pokeText = "我戳了戳${chat.name.ifBlank { "对方" }}",
                     )
                     delay(350)
                     val reloaded = withContext(Dispatchers.IO) {
@@ -2638,6 +2639,7 @@ internal fun isRecallTipText(text: String): Boolean =
  */
 @Composable
 internal fun recallTipDisplayText(message: ChatMessage): String {
+    if (message.isPoke) return message.content
     if (!isSelfRecallTipText(message.content)) return message.content
     if (!LocalChatCustomization.current.recallReedit) return message.content
     return stringResource(R.string.chat_self_recall_reedit_tip)

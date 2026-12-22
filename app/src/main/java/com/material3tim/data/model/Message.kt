@@ -225,6 +225,8 @@ data class ChatMessage(
     /** 戳一戳系统灰字（FaceElement.pokeType）。 */
     val isPoke: Boolean = false,
     val pokeAction: String = "",
+    /** GrayTip JSON 解析出的完整戳一戳灰字（空则回退 content）。 */
+    val pokeText: String = "",
     /** 防撤回保留的原消息标记。 */
     val isRecalled: Boolean = false,
 )
