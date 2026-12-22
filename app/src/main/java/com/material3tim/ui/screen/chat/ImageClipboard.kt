@@ -223,7 +223,7 @@ internal fun copyImageFileToClipboard(context: Context, file: File): Boolean {
     val uriText = uri.toString()
     val clip = ClipData(
         ClipDescription("Material3Tim Image", arrayOf("image/*", mime, "text/plain")),
-        arrayListOf(ClipData.Item(uriText, null, null, uri)),
+        ClipData.Item(uriText, null, null, uri),
     )
     val clipboard = runCatching {
         context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
