@@ -48,6 +48,7 @@ import com.material3tim.data.source.AppDataSources
 import com.material3tim.ui.component.material.SegmentedColumn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -75,6 +76,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -89,9 +91,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.material3tim.R
 import com.material3tim.data.model.ChatMember
+import com.material3tim.data.repository.ChatCustomizationStore
 import com.material3tim.ui.component.ChatAvatar
 import com.material3tim.ui.component.material.ExpressiveScaffold
 import com.material3tim.ui.component.material.SearchAppBar
+import com.material3tim.ui.component.material.SearchBarInList
+import com.material3tim.ui.component.material.SearchTopBarOnly
 import com.material3tim.ui.component.material.ExpressiveConfirmDialog
 import com.material3tim.ui.component.material.ExpressiveInputDialog
 import com.material3tim.ui.component.material.SegmentedItem
@@ -205,57 +210,76 @@ internal fun ChatMembersMaterial(
     val privilegedMembers = remember(members) {
         members.filter { it.isOwner } + members.filter { it.isAdmin && !it.isOwner }
     }
+    val chatCustom by ChatCustomizationStore.state.collectAsState()
+    // 「消息页搜索跟随卡片滑动」开关同步控制群成员页：开启时搜索栏作为列表首项跟随滚动。
+    val followListSearch = chatCustom.homeSearchFollowList
+
+    // 搜索内容：顶栏搜索栏与列表首项搜索栏共用（与联系人页同款）。
+    val membersSearchContent: @Composable BoxScope.(Dp, () -> Unit) -> Unit = { bottomPadding, closeSearch ->
+        if (filtered.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = 16.dp + bottomPadding),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(R.string.chat_members_search_empty),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            MemberListMaterial(
+                groups = groups,
+                bottomPadding = bottomPadding,
+                loading = loading,
+                memberCount = 0,
+                privilegedMembers = emptyList(),
+                role = role,
+                menuMemberKey = menuMember?.let { memberKey(it) },
+                onMemberLongPress = onMemberLongPress,
+                onMemberMenuAction = onMemberMenuAction,
+                onDismissMenu = { menuMember = null },
+                onMemberClick = { member ->
+                    closeSearch()
+                    onMemberClick(member)
+                },
+            )
+        }
+    }
 
     ExpressiveScaffold(
         topBar = {
-            // 与联系人页一致的搜索栏顶栏：胶囊搜索栏 + 展开层（搜索时展示过滤后的成员列表）。
-            SearchAppBar(
-                snackbarHostState = snackbarHostState,
-                title = { Text(stringResource(R.string.chat_info_members)) },
-                searchText = searchText,
-                onSearchTextChange = { searchText = it },
-                onClearClick = { searchText = "" },
-                navigationIcon = {
-                    TopBarBackButton(
-                        onClick = onBack,
-                        contentDescription = stringResource(R.string.chat_detail_back),
-                    )
-                },
-                scrollBehavior = scrollBehavior,
-                defaultContent = { _, _ -> },
-                searchContent = { bottomPadding, closeSearch ->
-                    if (filtered.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(bottom = 16.dp + bottomPadding),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.chat_members_search_empty),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    } else {
-                        MemberListMaterial(
-                            groups = groups,
-                            bottomPadding = bottomPadding,
-                            loading = loading,
-                            memberCount = 0,
-                            privilegedMembers = emptyList(),
-                            role = role,
-                            menuMemberKey = menuMember?.let { memberKey(it) },
-                            onMemberLongPress = onMemberLongPress,
-                            onMemberMenuAction = onMemberMenuAction,
-                            onDismissMenu = { menuMember = null },
-                            onMemberClick = { member ->
-                                closeSearch()
-                                onMemberClick(member)
-                            },
+            if (followListSearch) {
+                // 搜索栏移入列表首项后，顶栏只保留标题与返回（与联系人页同款）。
+                SearchTopBarOnly(
+                    title = { Text(stringResource(R.string.chat_info_members)) },
+                    navigationIcon = {
+                        TopBarBackButton(
+                            onClick = onBack,
+                            contentDescription = stringResource(R.string.chat_detail_back),
                         )
-                    }
-                },
-            )
+                    },
+                )
+            } else {
+                // 与联系人页一致的搜索栏顶栏：胶囊搜索栏 + 展开层（搜索时展示过滤后的成员列表）。
+                SearchAppBar(
+                    snackbarHostState = snackbarHostState,
+                    title = { Text(stringResource(R.string.chat_info_members)) },
+                    searchText = searchText,
+                    onSearchTextChange = { searchText = it },
+                    onClearClick = { searchText = "" },
+                    navigationIcon = {
+                        TopBarBackButton(
+                            onClick = onBack,
+                            contentDescription = stringResource(R.string.chat_detail_back),
+                        )
+                    },
+                    scrollBehavior = scrollBehavior,
+                    defaultContent = { _, _ -> },
+                    searchContent = membersSearchContent,
+                )
+            }
         },
         contentWindowInsets = WindowInsets.safeDrawing.only(
             WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
@@ -274,6 +298,21 @@ internal fun ChatMembersMaterial(
             onMemberMenuAction = onMemberMenuAction,
             onDismissMenu = { menuMember = null },
             onMemberClick = onMemberClick,
+            // 开启后搜索栏作为列表首项跟随卡片滑动（索引槽位同步后移）。
+            searchHeader = if (followListSearch) {
+                {
+                    SearchBarInList(
+                        searchText = searchText,
+                        onSearchTextChange = { searchText = it },
+                        onClearClick = { searchText = "" },
+                        snackbarHostState = snackbarHostState,
+                        defaultContent = { _, _ -> },
+                        searchContent = membersSearchContent,
+                    )
+                }
+            } else {
+                null
+            },
             modifier = Modifier
                 .padding(innerPadding)
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -368,6 +407,7 @@ private fun MemberListMaterial(
     memberCount: Int = 0,
     privilegedMembers: List<ChatMember> = emptyList(),
     showIndexBar: Boolean = false,
+    searchHeader: (@Composable () -> Unit)? = null,
 ) {
     if (loading && groups.isEmpty()) {
         Box(
@@ -387,8 +427,12 @@ private fun MemberListMaterial(
     val scope = rememberCoroutineScope()
     // 列表槽位与 LazyColumn 实际 item 顺序一一对应，用于索引条定位与当前字母高亮。
     // 群主/管理员整组只占一个 LazyColumn item（内部 SegmentedColumn 非懒加载），不按成员数展开。
-    val indexSlots = remember(groups, privilegedMembers, memberCount) {
+    val hasSearchHeader = searchHeader != null
+    val indexSlots = remember(groups, privilegedMembers, memberCount, hasSearchHeader) {
         buildList {
+            if (hasSearchHeader) {
+                add("members_search_bar")
+            }
             if (privilegedMembers.isNotEmpty()) {
                 add("privileged_group")
             }
@@ -444,6 +488,12 @@ private fun MemberListMaterial(
                 bottom = 16.dp + bottomPadding,
             ),
         ) {
+            val header = searchHeader
+            if (header != null) {
+                item(key = "members_search_bar") {
+                    header()
+                }
+            }
             if (privilegedMembers.isNotEmpty()) {
                 item(key = "privileged_group") {
                     SegmentedColumn(title = stringResource(R.string.chat_members_owner_admin)) {
