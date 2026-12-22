@@ -50,6 +50,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Forward
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreHoriz
@@ -111,7 +112,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import com.material3tim.BuildConfig
 import com.material3tim.R
 import com.material3tim.data.source.AppDataSources
 import com.material3tim.ui.LocalUiMode
@@ -141,6 +141,7 @@ import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Copy as MiuixCopy
 import top.yukonga.miuix.kmp.icon.symbol.Download as MiuixDownload
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.icon.symbol.Edit as MiuixEdit
@@ -379,6 +380,7 @@ fun ChatImageScreen(
         menuEntryForAction.msgId != 0L &&
         menuEntryForAction.elementId != 0L
     val saveLabel = stringResource(R.string.custom_image_save)
+    val copyLabel = stringResource(R.string.chat_image_copy)
     val editLabel = stringResource(R.string.custom_image_edit)
     val shareLabel = stringResource(R.string.custom_image_share)
     val forwardLabel = stringResource(R.string.custom_image_forward)
@@ -386,6 +388,7 @@ fun ChatImageScreen(
     val moreLabel = stringResource(R.string.custom_image_more)
     val viewerEntries: List<ImageViewerMenuEntry> = buildList {
         val saveIcon = if (uiMode == UiMode.Miuix) MiuixIcons.Symbol.MiuixDownload.toImageVector() else Icons.Filled.Download
+        val copyIcon = if (uiMode == UiMode.Miuix) MiuixIcons.Symbol.MiuixCopy.toImageVector() else Icons.Filled.ContentCopy
         val editIcon = if (uiMode == UiMode.Miuix) MiuixIcons.Symbol.MiuixEdit.toImageVector() else Icons.Filled.Edit
         val shareIcon = if (uiMode == UiMode.Miuix) MiuixIcons.Symbol.MiuixShare.toImageVector() else Icons.Filled.Share
         val forwardIcon = if (uiMode == UiMode.Miuix) MiuixIcons.Symbol.MiuixForward.toImageVector() else Icons.AutoMirrored.Filled.Forward
@@ -399,6 +402,27 @@ fun ChatImageScreen(
                     // GlassMenuItem 只 hide 自身不回调 onDismiss，必须同步清 menuVisible 否则下次长按不重弹。
                     menuVisible = false
                     saveToGallery(menuPathForAction)
+                },
+            ),
+        )
+        add(
+            ImageViewerMenuEntry(
+                label = copyLabel,
+                icon = copyIcon,
+                onClick = {
+                    // GlassMenuItem 只 hide 自身不回调 onDismiss，必须同步清 menuVisible 否则下次长按不重弹。
+                    menuVisible = false
+                    val path = menuPathForAction
+                    if (path.isNullOrBlank() || !File(path).isFile) {
+                        showToast(R.string.chat_image_copy_failed)
+                    } else {
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                runCatching { copyImageFileToClipboard(context, File(path)) }.getOrDefault(false)
+                            }
+                            showToast(if (ok) R.string.chat_image_copied else R.string.chat_image_copy_failed)
+                        }
+                    }
                 },
             ),
         )
@@ -1347,53 +1371,6 @@ private fun saveImageToGallery(
             true
         }
     }.getOrDefault(false)
-}
-
-/**
- * 为编辑/分享/其他应用打开准备可授权给外部应用的 content URI：
- * 1) Q+ 优先插入 MediaStore（Pictures/Material3Tim，IS_PENDING 写完再清），不依赖模块 FileProvider 是否在宿主 manifest 中注册；
- * 2) 失败再兜底模块自带 FileProvider（cacheDir/shared/；独立 App 形态可用，宿主 TIM 进程里失败会被吞掉）。
- */
-private fun createShareableImageUri(context: Context, file: File): Uri? {
-    if (!file.isFile || file.length() <= 0L) return null
-    val extension = file.extension.ifBlank { "png" }
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        val inserted = runCatching {
-            val values = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, "M3Tim_share_${System.currentTimeMillis()}.$extension")
-                put(MediaStore.Images.Media.MIME_TYPE, "image/*")
-                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Material3Tim")
-                put(MediaStore.Images.Media.IS_PENDING, 1)
-            }
-            val resolver = context.contentResolver
-            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                ?: return@runCatching null
-            val copied = runCatching {
-                resolver.openOutputStream(uri)?.use { out ->
-                    file.inputStream().use { it.copyTo(out) }
-                } != null
-            }.getOrDefault(false)
-            if (!copied) {
-                runCatching { resolver.delete(uri, null, null) }
-                return@runCatching null
-            }
-            values.clear()
-            values.put(MediaStore.Images.Media.IS_PENDING, 0)
-            runCatching { resolver.update(uri, values, null, null) }
-            uri
-        }.getOrNull()
-        if (inserted != null) return inserted
-    }
-    return runCatching {
-        val dir = File(context.cacheDir, "shared").apply { mkdirs() }
-        val dest = File(dir, "share_${System.currentTimeMillis()}.$extension")
-        file.copyTo(dest, overwrite = true)
-        androidx.core.content.FileProvider.getUriForFile(
-            context,
-            "${BuildConfig.APPLICATION_ID}.fileprovider",
-            dest,
-        )
-    }.getOrNull()
 }
 
 /** 用 content URI 拉起外部应用（编辑 ACTION_EDIT / 分享 ACTION_SEND / 其他应用打开 ACTION_VIEW）。 */
