@@ -42,6 +42,7 @@ import com.material3tim.data.model.GroupFilePage
 import com.material3tim.data.model.GroupMemberRole
 import com.material3tim.data.model.toGroupRoleMap
 import com.material3tim.data.model.GroupNotice
+import com.material3tim.data.model.GroupNoticeImage
 import com.material3tim.data.model.UserProfile
 import com.material3tim.data.repository.LiveChats
 import com.material3tim.data.repository.formatChatTimeLabel
@@ -13788,6 +13789,9 @@ internal object TimBridge {
 
     private val groupNoticeCache = ConcurrentHashMap<String, CachedNotices>()
 
+    /** 公告图片并发下载锁（同一 URL 只下一次，避免详情页/列表同时请求互相覆盖 tmp）。 */
+    private val noticeImageLocks = ConcurrentHashMap<String, Any>()
+
     /** 已记录过的脏公告文本（byte[].toString() 形如 `[B@eb028a9`），每条只打一次日志。 */
     private val noticeDirtyTextLogged = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
@@ -13850,6 +13854,194 @@ internal object TimBridge {
         return fast
     }
 
+    /** 确认群公告已读（TIM H5 announce_setread）；仅 H5 来源（web_ 前缀）支持，成功更新缓存并通知 UI。 */
+    fun confirmGroupNotice(chatId: String, noticeId: String): Boolean {
+        if (!isHost) return false
+        if (!noticeId.startsWith("web_")) {
+            Log.w(TAG, "notice: confirm skipped unsupported id=${noticeId.take(32)} chat=$chatId")
+            return false
+        }
+        val feedId = noticeId.removePrefix("web_").trim()
+        if (feedId.isBlank()) {
+            Log.w(TAG, "notice: confirm skipped empty feedId chat=$chatId")
+            return false
+        }
+        val groupCode = groupCodeForNotice(chatId)
+        if (groupCode == 0L) {
+            Log.w(TAG, "notice: confirm skipped no groupCode chat=$chatId")
+            return false
+        }
+        val authCandidates = resolveMannounceAuth()
+        if (authCandidates.isEmpty()) {
+            Log.w(TAG, "notice: confirm auth not found chat=$chatId")
+            return false
+        }
+        val uin = myUin ?: ""
+        val encodedFeed = runCatching { java.net.URLEncoder.encode(feedId, "UTF-8") }.getOrDefault(feedId)
+        val endpoints = listOf(
+            "https://qun.qq.com/cgi-bin/qunapp/announce_setread",
+            "https://web.qun.qq.com/cgi-bin/qunapp/announce_setread",
+        )
+        var success = false
+        for ((baseCookie, key) in authCandidates) {
+            if (success) break
+            val plain = key.removePrefix("@")
+            // 与 list_announce 一致：服务端 bkn 可能基于 cookie 里的 skey 值，逐个组合试。
+            val combos = buildList {
+                add("uin=o$uin; p_uin=o$uin; skey=$plain" to plain)
+                add("uin=o$uin; p_uin=o$uin; skey=@$plain" to "@$plain")
+                add("uin=o$uin; p_uin=o$uin; p_skey=$plain" to plain)
+                add("uin=o$uin; p_uin=o$uin; p_skey=@$plain" to "@$plain")
+                add(baseCookie to key)
+            }.distinct()
+            for ((testCookie, bknKey) in combos) {
+                if (success) break
+                val bkn = bknFromSkey(bknKey)
+                val form = "bkn=$bkn&feed_id=$encodedFeed&gc=$groupCode"
+                for (endpoint in endpoints) {
+                    val body = postForm(endpoint, form, testCookie) ?: continue
+                    val json = runCatching { org.json.JSONObject(body) }.getOrNull() ?: continue
+                    val retcode = json.optInt("retcode", -1)
+                    Log.i(
+                        TAG,
+                        "notice: confirm try endpoint=${endpoint.substringAfterLast('/')} " +
+                            "chat=$chatId feed=${feedId.take(24)} retcode=$retcode",
+                    )
+                    if (retcode == 0) {
+                        success = true
+                        break
+                    }
+                    if (retcode == 20111) {
+                        Log.w(TAG, "notice: confirm failed (deleted) chat=$chatId feed=${feedId.take(24)}")
+                        return false
+                    }
+                }
+            }
+        }
+        if (!success) {
+            Log.w(TAG, "notice: confirm failed chat=$chatId feed=${feedId.take(24)}")
+            return false
+        }
+        runCatching {
+            groupNoticeCache[chatId]?.let { cached ->
+                val updated = cached.list.map { item ->
+                    if (item.id == noticeId) {
+                        item.copy(confirmed = true, readNum = item.readNum + 1)
+                    } else {
+                        item
+                    }
+                }
+                groupNoticeCache[chatId] = CachedNotices(updated, cached.at)
+            }
+        }.onFailure { Log.w(TAG, "notice: confirm cache update failed: ${it.javaClass.simpleName}") }
+        LiveEvents.emitDataUpdate(DataUpdate(chatId = chatId, kind = DataUpdate.Kind.NOTICES))
+        Log.i(TAG, "notice: confirm ok chat=$chatId feed=${feedId.take(24)}")
+        return true
+    }
+
+    /** 下载群公告图片并缓存到 filesDir/m3tim_notices/images/<md5>.img；成功返回本地路径。 */
+    fun cacheNoticeImage(url: String): String? {
+        val raw = url.trim()
+        if (raw.isBlank() || !raw.startsWith("http", ignoreCase = true)) return null
+        val context = appContext() ?: return null
+        val dir = java.io.File(context.filesDir, "m3tim_notices/images")
+        if (!dir.isDirectory && !dir.mkdirs()) {
+            Log.w(TAG, "notice: image cache dir unavailable")
+            return null
+        }
+        val target = java.io.File(dir, "${arkMd5(raw)}.img")
+        if (target.isFile && target.length() > 0L && isImageContentFile(target.absolutePath)) {
+            return target.absolutePath
+        }
+        val existingLock = noticeImageLocks[raw]
+        val lock: Any = if (existingLock != null) {
+            existingLock
+        } else {
+            val fresh = Any()
+            noticeImageLocks.putIfAbsent(raw, fresh) ?: fresh
+        }
+        try {
+            synchronized(lock) {
+                if (target.isFile && target.length() > 0L && isImageContentFile(target.absolutePath)) {
+                    return target.absolutePath
+                }
+                val ok = runCatching { downloadNoticeImage(raw, target) }.getOrElse { t ->
+                    Log.w(
+                        TAG,
+                        "notice: image download failed url=${raw.take(100)}: " +
+                            "${t.javaClass.simpleName} ${t.message}",
+                    )
+                    false
+                }
+                return if (ok) target.absolutePath else null
+            }
+        } finally {
+            if (noticeImageLocks[raw] === lock) noticeImageLocks.remove(raw)
+        }
+    }
+
+    private fun downloadNoticeImage(url: String, target: java.io.File): Boolean {
+        val maxBytes = 8L * 1024 * 1024
+        val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        connection.connectTimeout = 8_000
+        connection.readTimeout = 12_000
+        connection.instanceFollowRedirects = true
+        connection.setRequestProperty(
+            "User-Agent",
+            "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) " +
+                "Version/4.0 Chrome/126.0 Mobile Safari/537.36 MQQBrowser/6.2",
+        )
+        connection.setRequestProperty("Referer", "https://web.qun.qq.com/mannounce/index.html")
+        val tmp = java.io.File(target.parentFile, target.name + ".tmp")
+        try {
+            val status = connection.responseCode
+            if (status !in 200..299) {
+                Log.i(TAG, "notice: image http status=$status url=${url.take(100)}")
+                return false
+            }
+            var bytes = 0L
+            val buffer = ByteArray(16 * 1024)
+            connection.inputStream.use { input ->
+                tmp.outputStream().use { output ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        bytes += read
+                        if (bytes > maxBytes) {
+                            Log.w(TAG, "notice: image too large url=${url.take(100)} limit=${maxBytes}B")
+                            return false
+                        }
+                        output.write(buffer, 0, read)
+                    }
+                }
+            }
+            if (bytes <= 0L || !tmp.isFile) return false
+            if (target.exists()) target.delete()
+            val renamed = tmp.renameTo(target)
+            val ok = renamed && target.isFile && target.length() > 0L &&
+                isImageContentFile(target.absolutePath)
+            if (!ok && target.exists()) target.delete()
+            Log.i(
+                TAG,
+                "notice: image download url=${url.take(100)} status=$status bytes=$bytes ok=$ok",
+            )
+            return ok
+        } finally {
+            connection.disconnect()
+            if (tmp.exists()) runCatching { tmp.delete() }
+        }
+    }
+
+    /** 将公告图片 id 或完整 URL 归一为可下载地址（H5 图片走 gdynamic 628 规格）。 */
+    private fun noticeImageUrl(idOrUrl: String): String {
+        val raw = idOrUrl.trim()
+        if (raw.isBlank()) return ""
+        if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
+            return raw
+        }
+        return "https://gdynamic.qpic.cn/gdynamic/$raw/628"
+    }
+
     private fun groupCodeForNotice(chatId: String): Long =
         chatMeta[chatId]?.groupCode
             ?: chatId.split('_').getOrNull(2)?.toLongOrNull()
@@ -13864,7 +14056,7 @@ internal object TimBridge {
         val rows = runCatching { queryNoticeRows(groupCode) }.getOrNull().orEmpty()
         val notices = rows
             .mapNotNull { blob -> runCatching { parseNoticeBlob(blob) }.getOrNull() }
-            .filter { it.content.isNotBlank() || it.title.isNotBlank() }
+            .filter { it.content.isNotBlank() || it.title.isNotBlank() || it.images.isNotEmpty() }
             .distinctBy { it.id }
             .sortedByDescending { it.timeMillis }
         val info = runCatching { loadChatInfoFast(chatId) }.getOrNull()
@@ -13893,7 +14085,7 @@ internal object TimBridge {
     private fun cleanNotices(items: List<GroupNotice>): List<GroupNotice> = items.mapNotNull { notice ->
         val title = cleanNoticeText(notice.title)
         val content = cleanNoticeText(notice.content)
-        if (title.isBlank() && content.isBlank()) return@mapNotNull null
+        if (title.isBlank() && content.isBlank() && notice.images.isEmpty()) return@mapNotNull null
         notice.copy(title = title.ifBlank { "群公告" }, content = content)
     }
 
@@ -13909,7 +14101,7 @@ internal object TimBridge {
             .also { noticeHistoryRows = it.size }
         val notices = raw
             .mapNotNull { blob -> runCatching { parseNoticeBlob(blob) }.getOrNull() }
-            .filter { it.content.isNotBlank() || it.title.isNotBlank() }
+            .filter { it.content.isNotBlank() || it.title.isNotBlank() || it.images.isNotEmpty() }
             .distinctBy { it.id }
             .sortedByDescending { it.timeMillis }
         val fromWeb = runCatching { fetchNoticesFromWeb(groupCode) }.getOrNull().orEmpty()
@@ -14609,13 +14801,52 @@ internal object TimBridge {
         val text = msg?.optString("text").orEmpty()
         val textFace = msg?.optString("text_face").orEmpty()
         val content = cleanNoticeText(decodeAnnounceText(text, textFace))
-        if (content.isBlank()) return null
         val title = cleanNoticeText(msg?.optString("title"))
+        val images = mutableListOf<GroupNoticeImage>()
+        val pics = msg?.optJSONArray("pics")
+        if (pics != null) {
+            for (index in 0 until pics.length()) {
+                val pic = pics.optJSONObject(index) ?: continue
+                val id = pic.optString("id").trim()
+                if (id.isBlank()) continue
+                val url = noticeImageUrl(id)
+                if (url.isBlank() || images.any { it.id == id || it.url == url }) continue
+                images.add(
+                    GroupNoticeImage(
+                        id = id,
+                        url = url,
+                        width = pic.optInt("width", 0),
+                        height = pic.optInt("height", 0),
+                    ),
+                )
+            }
+        }
+        // H5 封面兜底：msg.v.bi 在无 pics 时仍可作为首图 id。
+        if (images.isEmpty()) {
+            val cover = msg?.optJSONObject("v")?.optString("bi").orEmpty().trim()
+            val url = noticeImageUrl(cover)
+            if (url.isNotBlank()) {
+                images.add(GroupNoticeImage(id = cover, url = url))
+            }
+        }
+        if (content.isBlank() && images.isEmpty()) return null
+        val settings = item.optJSONObject("settings")
+        val confirmRequiredRaw = settings?.optInt("confirm_required", 0) ?: 0
+        val authorUin = item.optString("u").trim()
+        val myUinString = myUin.orEmpty()
+        val isRead = item.optInt("is_read", 0) != 0
+        val confirmRequired = confirmRequiredRaw > 0 &&
+            (myUinString.isBlank() || authorUin != myUinString)
         return GroupNotice(
             id = "web_$fid",
             title = title.ifBlank { "群公告" },
             content = content,
             timeMillis = if (pubt > 10_000_000_000L) pubt else pubt * 1000L,
+            images = images,
+            confirmRequired = confirmRequired,
+            confirmed = isRead,
+            readNum = item.optInt("read_num", 0),
+            authorUin = authorUin,
         )
     }
 
@@ -14770,7 +15001,10 @@ internal object TimBridge {
             // 直接以远端为准，避免重复 + 截断条目。
             val cleaned = remote
                 .sortedByDescending { it.timeMillis }
-                .distinctBy { normalize(it.content) }
+                .distinctBy { notice ->
+                    normalize(notice.content) + "|" +
+                        notice.images.joinToString(",") { img -> img.id.ifBlank { img.url } }
+                }
                 .take(100)
             runCatching {
                 val array = org.json.JSONArray()
@@ -14781,6 +15015,22 @@ internal object TimBridge {
                             put("title", notice.title)
                             put("content", notice.content)
                             put("time", notice.timeMillis)
+                            val imagesArray = org.json.JSONArray()
+                            notice.images.forEach { img ->
+                                imagesArray.put(
+                                    org.json.JSONObject().apply {
+                                        put("id", img.id)
+                                        put("url", img.url)
+                                        put("width", img.width)
+                                        put("height", img.height)
+                                    },
+                                )
+                            }
+                            put("images", imagesArray)
+                            put("confirmRequired", notice.confirmRequired)
+                            put("confirmed", notice.confirmed)
+                            put("readNum", notice.readNum)
+                            put("authorUin", notice.authorUin)
                         },
                     )
                 }
@@ -14805,12 +15055,31 @@ internal object TimBridge {
                 val obj = array.optJSONObject(index) ?: return@mapNotNull null
                 val title = cleanNoticeText(obj.optString("title"))
                 val content = cleanNoticeText(obj.optString("content"))
-                if (title.isBlank() && content.isBlank()) return@mapNotNull null
+                val images = obj.optJSONArray("images")?.let { array ->
+                    (0 until array.length()).mapNotNull { imageIndex ->
+                        val img = array.optJSONObject(imageIndex) ?: return@mapNotNull null
+                        val id = img.optString("id").trim()
+                        val url = img.optString("url").trim().ifBlank { noticeImageUrl(id) }
+                        if (id.isBlank() && url.isBlank()) return@mapNotNull null
+                        GroupNoticeImage(
+                            id = id,
+                            url = url,
+                            width = img.optInt("width", 0),
+                            height = img.optInt("height", 0),
+                        )
+                    }
+                }.orEmpty()
+                if (title.isBlank() && content.isBlank() && images.isEmpty()) return@mapNotNull null
                 GroupNotice(
                     id = obj.optString("id"),
                     title = title,
                     content = content,
                     timeMillis = obj.optLong("time"),
+                    images = images,
+                    confirmRequired = obj.optBoolean("confirmRequired", false),
+                    confirmed = obj.optBoolean("confirmed", false),
+                    readNum = obj.optInt("readNum", 0),
+                    authorUin = obj.optString("authorUin"),
                 )
             }
         }.getOrDefault(emptyList())
@@ -14950,6 +15219,7 @@ internal object TimBridge {
         if (feedsType != 5L && feedsType != 19L && feedsType != 22L && feedsType != 0L) return null
         var title = ""
         val body = StringBuilder()
+        val images = mutableListOf<GroupNoticeImage>()
         fields.filter { it.number == 2 && it.wireType == 2 }.forEach { contentField ->
             val content = contentField.bytes ?: return@forEach
             val contentFields = readProtoFields(content)
@@ -14962,16 +15232,66 @@ internal object TimBridge {
                 10 -> valueBytes?.let { title = String(it, Charsets.UTF_8) }
                 2 -> body.append("[表情]")
                 1 -> valueBytes?.let { body.append(String(it, Charsets.UTF_8)) }
+                3 -> {
+                    // PIC：字段 5=pic_id、6=pic_url、15=pic_md5、3=pic_size（宽高文本）
+                    val picId = contentFields.firstOrNull { it.number == 5 && it.wireType == 2 }
+                        ?.bytes?.let { String(it, Charsets.UTF_8).trim() }.orEmpty()
+                    val picUrl = contentFields.firstOrNull { it.number == 6 && it.wireType == 2 }
+                        ?.bytes?.let { String(it, Charsets.UTF_8).trim() }.orEmpty()
+                    val picMd5 = contentFields.firstOrNull { it.number == 15 && it.wireType == 2 }
+                        ?.bytes?.let { rawMd5 ->
+                            if (rawMd5.size == 16) {
+                                rawMd5.joinToString("") { "%02x".format(it) }
+                            } else {
+                                String(rawMd5, Charsets.UTF_8).trim()
+                            }
+                        }.orEmpty()
+                    val resolvedUrl = when {
+                        picUrl.startsWith("http", ignoreCase = true) -> picUrl
+                        picId.isNotBlank() -> noticeImageUrl(picId)
+                        picUrl.isNotBlank() -> noticeImageUrl(picUrl)
+                        picMd5.isNotBlank() -> noticeImageUrl(picMd5)
+                        else -> ""
+                    }
+                    if (resolvedUrl.isNotBlank()) {
+                        val imageId = picId.ifBlank { picUrl.ifBlank { picMd5 } }
+                        if (images.none { it.id == imageId || it.url == resolvedUrl }) {
+                            val sizeText = contentFields
+                                .firstOrNull { it.number == 3 && it.wireType == 2 }
+                                ?.bytes?.let { String(it, Charsets.UTF_8) }.orEmpty()
+                            val sizeMatch = Regex("(\\d+)\\D+(\\d+)").find(sizeText)
+                            val width = sizeMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                            val height = sizeMatch?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
+                            images.add(
+                                GroupNoticeImage(
+                                    id = imageId,
+                                    url = resolvedUrl,
+                                    width = width,
+                                    height = height,
+                                ),
+                            )
+                        }
+                    }
+                }
             }
         }
         val cleanTitle = cleanNoticeText(title)
         val cleanContent = cleanNoticeText(body.toString())
-        if (cleanTitle.isBlank() && cleanContent.isBlank()) return null
+        if (cleanTitle.isBlank() && cleanContent.isBlank() && images.isEmpty()) return null
+        val memoCtrlBytes = fields.firstOrNull { it.number == 53 && it.wireType == 2 }?.bytes
+        val needConfirmation = memoCtrlBytes?.let { memoCtrl ->
+            readProtoFields(memoCtrl)
+                .firstOrNull { it.number == 1 && it.wireType == 0 }
+                ?.value?.let { it > 0L }
+        } ?: false
         return GroupNotice(
             id = if (feedsId.isNotBlank()) feedsId else "notice_${timeSec}",
             title = cleanTitle.ifBlank { "群公告" },
             content = cleanContent,
             timeMillis = timeSec * 1000L,
+            images = images,
+            confirmRequired = needConfirmation,
+            confirmed = false,
         )
     }
 
@@ -25890,6 +26210,11 @@ internal class TimChatSource : ChatSource {
 
     override fun loadGroupNotices(chatId: String): List<GroupNotice>? =
         TimBridge.loadGroupNotices(chatId)
+
+    override fun confirmGroupNotice(chatId: String, noticeId: String): Boolean =
+        TimBridge.confirmGroupNotice(chatId, noticeId)
+
+    override fun cacheNoticeImage(url: String): String? = TimBridge.cacheNoticeImage(url)
 
     override fun loadGroupAssistant(): GroupAssistantData? = TimBridge.loadGroupAssistant()
 

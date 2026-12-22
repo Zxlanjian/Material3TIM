@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -18,7 +19,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -38,6 +41,7 @@ import com.material3tim.ui.component.miuix.glass.LocalPageBackdrop
 import com.material3tim.ui.component.miuix.glass.rememberPageBackdrop
 import com.material3tim.ui.component.miuix.hyper.HyperTopAppBar
 import com.material3tim.ui.theme.LocalEnableBlur
+import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
@@ -59,6 +63,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 internal fun ChatNoticeDetailMiuix(
     notice: GroupNotice?,
     loaded: Boolean,
+    confirming: Boolean,
+    onConfirm: () -> Unit,
     onBack: () -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
@@ -68,7 +74,10 @@ internal fun ChatNoticeDetailMiuix(
     val listState = rememberLazyListState()
     // Phase 2e：页面级 Glass 采样 backdrop；关闭模糊/设备不支持 runtime shader 时为 null → 纯色回退。
     val backdrop = rememberPageBackdrop(enableBlur)
-    val content = notice?.content.orEmpty()
+    val currentNotice = notice
+    val content = currentNotice?.content.orEmpty()
+    val images = currentNotice?.images.orEmpty()
+    val hasBody = content.isNotBlank() || images.isNotEmpty()
 
     CompositionLocalProvider(LocalPageBackdrop provides backdrop) {
         Scaffold(
@@ -170,7 +179,20 @@ internal fun ChatNoticeDetailMiuix(
                                             )
                                         }
                                     }
-                                } else {
+                                }
+                                images.forEach { image ->
+                                    Spacer(Modifier.height(8.dp))
+                                    NoticeImage(
+                                        image = image,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(noticeImageAspectRatio(image))
+                                            .clip(RoundedCornerShape(12.dp)),
+                                        placeholderColor = colorScheme.onSurface.copy(alpha = 0.06f),
+                                        errorTextColor = colorScheme.onSurfaceVariantSummary,
+                                    )
+                                }
+                                if (!hasBody) {
                                     Box(
                                         modifier = Modifier.fillMaxWidth(),
                                         contentAlignment = Alignment.Center,
@@ -181,6 +203,25 @@ internal fun ChatNoticeDetailMiuix(
                                             ),
                                             fontSize = 14.sp,
                                             color = colorScheme.onSurfaceVariantSummary,
+                                        )
+                                    }
+                                }
+                                if (currentNotice != null && currentNotice.confirmRequired) {
+                                    val confirmed = currentNotice.confirmed
+                                    Spacer(Modifier.height(12.dp))
+                                    Button(
+                                        onClick = onConfirm,
+                                        enabled = !confirmed && !confirming,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(
+                                            text = stringResource(
+                                                if (confirmed) {
+                                                    R.string.chat_notice_confirmed
+                                                } else {
+                                                    R.string.chat_notice_confirm
+                                                },
+                                            ),
                                         )
                                     }
                                 }

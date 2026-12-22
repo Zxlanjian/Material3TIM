@@ -245,6 +245,16 @@ data class ChatMember(
     val isMe: Boolean = false,
 )
 
+/** 群公告内嵌图片（URL 可用，本地缓存路径由 UI 按需下载）。 */
+@Immutable
+data class GroupNoticeImage(
+    val id: String = "",
+    val url: String = "",
+    val localPath: String? = null,
+    val width: Int = 0,
+    val height: Int = 0,
+)
+
 /** 一条群公告（来自 TIM 的群公告 feeds 缓存，含历史公告）。 */
 @Immutable
 data class GroupNotice(
@@ -252,6 +262,16 @@ data class GroupNotice(
     val title: String,
     val content: String,
     val timeMillis: Long = 0L,
+    /** 公告内嵌图片（H5 pics / 0x8f9_14 PIC 内容）。 */
+    val images: List<GroupNoticeImage> = emptyList(),
+    /** 是否需要成员点「确认收到」。 */
+    val confirmRequired: Boolean = false,
+    /** 当前账号是否已确认。 */
+    val confirmed: Boolean = false,
+    /** 已确认人数（确认成功后本地 +1）。 */
+    val readNum: Int = 0,
+    /** 发布者 uin（H5 feed.u）。 */
+    val authorUin: String = "",
 )
 
 /** 聊天信息页需要的附加数据。 */
