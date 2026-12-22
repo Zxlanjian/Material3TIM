@@ -91,14 +91,9 @@ fun AboutMiuix(onBack: () -> Unit) {
             contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout)
                 .only(WindowInsetsSides.Horizontal),
         ) { innerPadding ->
-            LazyColumn(
-                state = listState,
+            Box(
                 modifier = Modifier
-                    .fillMaxHeight()
-                    .scrollEndHaptic()
-                    .overScrollVertical()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection)
-                    // 采样层要早于 inset/padding：记录不透明底 + 列表内容（不含玻璃顶栏自身）。
+                    .fillMaxSize()
                     .then(
                         if (backdrop != null) {
                             Modifier
@@ -108,106 +103,115 @@ fun AboutMiuix(onBack: () -> Unit) {
                             Modifier
                         },
                     ),
-                contentPadding = rememberMiuixScaffoldContentPadding(innerPadding),
-                overscrollEffect = null,
             ) {
-                item(key = "header") {
-                    AboutHeaderMiuix(modifier = Modifier.padding(top = 24.dp, bottom = 8.dp))
-                }
-                // HyperOS4 分组卡片：介绍 / GitHub 入口 / 第三方库各成一组 squircle 分段卡片。
-                groupedCardItems(
-                    keyPrefix = "aboutDescription",
-                    outerTopPadding = 0.dp,
-                    outerBottomPadding = 6.dp,
-                    items = listOf(
-                        CardItem("description") {
-                            Text(
-                                text = stringResource(R.string.about_description),
-                                fontSize = 14.sp,
-                                color = colorScheme.onSurface,
-                                modifier = Modifier.padding(16.dp),
-                            )
-                        },
-                    ),
-                )
-                groupedCardItems(
-                    keyPrefix = "aboutGithub",
-                    outerTopPadding = 0.dp,
-                    outerBottomPadding = 6.dp,
-                    items = listOf(
-                        CardItem("github") {
-                            ArrowPreference(
-                                title = stringResource(R.string.about_github),
-                                summary = githubUrl,
-                                onClick = { ExternalLink.open(context, githubUrl) },
-                            )
-                        },
-                        CardItem("telegram") {
-                            ArrowPreference(
-                                title = stringResource(R.string.about_telegram),
-                                summary = telegramUrl,
-                                onClick = { ExternalLink.open(context, telegramUrl) },
-                            )
-                        },
-                    ),
-                )
-                item(key = "license_header") {
-                    Text(
-                        text = stringResource(R.string.about_license),
-                        fontSize = 12.sp,
-                        color = colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(start = 24.dp, top = 4.dp, bottom = 6.dp),
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .scrollEndHaptic()
+                        .overScrollVertical()
+                        .nestedScroll(scrollBehavior.nestedScrollConnection),
+                    contentPadding = rememberMiuixScaffoldContentPadding(innerPadding, extraStart = 12.dp, extraEnd = 12.dp),
+                    overscrollEffect = null,
+                ) {
+                    item(key = "header") {
+                        AboutHeaderMiuix(modifier = Modifier.padding(top = 24.dp, bottom = 8.dp))
+                    }
+                    // HyperOS4 分组卡片：介绍 / GitHub 入口 / 第三方库各成一组 squircle 分段卡片。
+                    groupedCardItems(
+                        keyPrefix = "aboutDescription",
+                        outerTopPadding = 0.dp,
+                        outerBottomPadding = 6.dp,
+                        items = listOf(
+                            CardItem("description") {
+                                Text(
+                                    text = stringResource(R.string.about_description),
+                                    fontSize = 14.sp,
+                                    color = colorScheme.onSurface,
+                                    modifier = Modifier.padding(16.dp),
+                                )
+                            },
+                        ),
                     )
-                }
-                groupedCardItems(
-                    keyPrefix = "aboutThirdParty",
-                    outerTopPadding = 0.dp,
-                    outerBottomPadding = 6.dp,
-                    items = listOf(
-                        CardItem("kernelsu") {
-                            ThirdPartyRowMiuix(
-                                title = stringResource(R.string.about_third_party_kernelsu),
-                                license = stringResource(R.string.about_license_gpl3),
-                            )
-                        },
-                        CardItem("miuix") {
-                            ThirdPartyRowMiuix(
-                                title = stringResource(R.string.about_third_party_miuix),
-                                license = stringResource(R.string.about_license_apache),
-                            )
-                        },
-                        CardItem("kolor") {
-                            ThirdPartyRowMiuix(
-                                title = stringResource(R.string.about_third_party_kolor),
-                                license = stringResource(R.string.about_license_mit),
-                            )
-                        },
-                        CardItem("googleSans") {
-                            ThirdPartyRowMiuix(
-                                title = stringResource(R.string.about_third_party_google_sans),
-                                license = stringResource(R.string.about_license_ofl),
-                            )
-                        },
-                    ),
-                )
-                item(key = "credits") {
-                    Text(
-                        text = stringResource(R.string.about_credits),
-                        fontSize = 12.sp,
-                        color = colorScheme.onSurfaceVariantSummary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                    groupedCardItems(
+                        keyPrefix = "aboutGithub",
+                        outerTopPadding = 0.dp,
+                        outerBottomPadding = 6.dp,
+                        items = listOf(
+                            CardItem("github") {
+                                ArrowPreference(
+                                    title = stringResource(R.string.about_github),
+                                    summary = githubUrl,
+                                    onClick = { ExternalLink.open(context, githubUrl) },
+                                )
+                            },
+                            CardItem("telegram") {
+                                ArrowPreference(
+                                    title = stringResource(R.string.about_telegram),
+                                    summary = telegramUrl,
+                                    onClick = { ExternalLink.open(context, telegramUrl) },
+                                )
+                            },
+                        ),
                     )
-                }
-                item(key = "bottom_padding") {
-                    Spacer(
-                        Modifier.height(
-                            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
-                                    24.dp
+                    item(key = "license_header") {
+                        Text(
+                            text = stringResource(R.string.about_license),
+                            fontSize = 12.sp,
+                            color = colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(start = 24.dp, top = 4.dp, bottom = 6.dp),
                         )
+                    }
+                    groupedCardItems(
+                        keyPrefix = "aboutThirdParty",
+                        outerTopPadding = 0.dp,
+                        outerBottomPadding = 6.dp,
+                        items = listOf(
+                            CardItem("kernelsu") {
+                                ThirdPartyRowMiuix(
+                                    title = stringResource(R.string.about_third_party_kernelsu),
+                                    license = stringResource(R.string.about_license_gpl3),
+                                )
+                            },
+                            CardItem("miuix") {
+                                ThirdPartyRowMiuix(
+                                    title = stringResource(R.string.about_third_party_miuix),
+                                    license = stringResource(R.string.about_license_apache),
+                                )
+                            },
+                            CardItem("kolor") {
+                                ThirdPartyRowMiuix(
+                                    title = stringResource(R.string.about_third_party_kolor),
+                                    license = stringResource(R.string.about_license_mit),
+                                )
+                            },
+                            CardItem("googleSans") {
+                                ThirdPartyRowMiuix(
+                                    title = stringResource(R.string.about_third_party_google_sans),
+                                    license = stringResource(R.string.about_license_ofl),
+                                )
+                            },
+                        ),
                     )
+                    item(key = "credits") {
+                        Text(
+                            text = stringResource(R.string.about_credits),
+                            fontSize = 12.sp,
+                            color = colorScheme.onSurfaceVariantSummary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                        )
+                    }
+                    item(key = "bottom_padding") {
+                        Spacer(
+                            Modifier.height(
+                                WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
+                                        24.dp
+                            )
+                        )
+                    }
                 }
             }
         }
