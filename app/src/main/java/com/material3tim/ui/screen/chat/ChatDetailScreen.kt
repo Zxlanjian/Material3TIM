@@ -26,6 +26,7 @@ import android.content.Intent
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.webkit.MimeTypeMap
 import android.provider.MediaStore
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -1280,11 +1281,18 @@ private fun ChatDetailContent(
         scope.launch {
             uris.forEachIndexed { index, uri ->
                 // MIME 优先；部分 provider 拿不到 MIME 时用显示名扩展名兜底判断视频。
-                val (mime, displayName) = withContext(Dispatchers.IO) {
+                val (rawMime, displayName) = withContext(Dispatchers.IO) {
                     val type = runCatching { context.contentResolver.getType(uri) }
                         .getOrNull()
                         .orEmpty()
                     type to queryDisplayName(context, uri)
+                }
+                // TIM 相册返回本地 file:// 路径时 contentResolver 取不到 MIME：按显示名扩展名兜底。
+                val mime = rawMime.ifBlank {
+                    val ext = displayName?.substringAfterLast('.', "")?.lowercase().orEmpty()
+                    if (ext.isEmpty()) "" else runCatching {
+                        MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                    }.getOrNull().orEmpty()
                 }
                 val isVideo = mime.lowercase().startsWith("video/") ||
                     isVideoDisplayName(displayName)
@@ -1304,7 +1312,8 @@ private fun ChatDetailContent(
         ActivityResultContracts.PickMultipleVisualMedia(MAX_PICK_IMAGES),
     ) { uris -> processPickedUris(uris) }
 
-    // 系统默认相册：ACTION_GET_CONTENT chooser 返回的 Intent（单选 data / 多选 clipData）交给统一处理。
+    // TIM 内置相册（NewPhotoListActivity，PhotoConst.START_ACTIVITY_FOR_RESULT=true 返回本地路径）
+    // 返回的 Intent 交给统一处理（兼容 PHOTO_PATHS 本地路径与 content:// URI）。
     val systemGalleryLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
@@ -1401,22 +1410,31 @@ private fun ChatDetailContent(
             ChatAttachAction.Photo -> {
                 composer.closePanels()
                 if (chatCustomization.galleryPickerSystemDefault) {
-                    // 系统默认相册：ACTION_GET_CONTENT 多选图片，经系统 chooser 选择相册/文件管理器。
-                    val pickIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
-                        type = "image/*"
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    // TIM 内置相册：宿主进程内显式启动 NewPhotoListActivity（返回本地路径）。
+                    // 非 TIM 宿主或启动失败时回退系统原生照片选择器。
+                    val timAlbumIntent = buildTimAlbumIntent(context)
+                    val launched = if (timAlbumIntent != null) {
+                        runCatching { systemGalleryLauncher.launch(timAlbumIntent) }
+                            .onFailure { t ->
+                                Log.w("Material3Tim", "album: launch tim album failed: ${t.javaClass.simpleName} ${t.message}")
+                            }
+                            .isSuccess
+                    } else {
+                        false
                     }
-                    val chooser = Intent.createChooser(pickIntent, null).apply {
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    runCatching { systemGalleryLauncher.launch(chooser) }.onFailure {
-                        android.widget.Toast.makeText(
-                            context,
-                            context.getString(R.string.chat_gallery_unavailable),
-                            android.widget.Toast.LENGTH_SHORT,
-                        ).show()
+                    if (!launched) {
+                        Log.i("Material3Tim", "album: tim album unavailable, fallback photo picker")
+                        runCatching {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+                            )
+                        }.onFailure {
+                            android.widget.Toast.makeText(
+                                context,
+                                context.getString(R.string.chat_gallery_unavailable),
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        }
                     }
                 } else {
                     // 系统原生照片选择器（图片 + 视频，多选上限 MAX_PICK_IMAGES）。
@@ -2997,6 +3015,13 @@ private fun createCameraImageUri(context: Context): Uri? = runCatching {
 }.getOrNull()
 
 /** 把选择器返回的 Uri 复制到 cacheDir，返回本地文件（TIM 内核发送需要本地路径）。 */
+private fun openPickedInputStream(context: Context, uri: Uri): java.io.InputStream? =
+    if (uri.scheme == "file") {
+        uri.path?.let { path -> runCatching { File(path).inputStream() }.getOrNull() }
+    } else {
+        runCatching { context.contentResolver.openInputStream(uri) }.getOrNull()
+    }
+
 private fun copyUriToCache(context: Context, uri: Uri, fallbackName: String): File? = runCatching {
     val displayName = queryDisplayName(context, uri)?.takeIf { it.isNotBlank() } ?: fallbackName
     val safeName = displayName.replace('/', '_').replace('\\', '_')
@@ -3008,7 +3033,7 @@ private fun copyUriToCache(context: Context, uri: Uri, fallbackName: String): Fi
         "chat_media/${System.currentTimeMillis()}_${System.nanoTime()}",
     ).apply { mkdirs() }
     val target = File(dir, safeName)
-    context.contentResolver.openInputStream(uri)?.use { input ->
+    openPickedInputStream(context, uri)?.use { input ->
         target.outputStream().use { output -> input.copyTo(output) }
     } ?: return@runCatching null
     target
@@ -3038,7 +3063,7 @@ private fun copyPickedVideoToCache(context: Context, uri: Uri, index: Int, mime:
             "target=${target.absolutePath}",
     )
     val copied = runCatching {
-        context.contentResolver.openInputStream(uri)?.use { input ->
+        openPickedInputStream(context, uri)?.use { input ->
             target.outputStream().use { output -> input.copyTo(output) }
         } ?: return@runCatching null
         target
@@ -3055,10 +3080,25 @@ private fun copyPickedVideoToCache(context: Context, uri: Uri, index: Int, mime:
 /** 视频常见扩展名（MIME 为空时的兜底判断）。 */
 private val VideoFileExtensions = setOf("mp4", "mov", "3gp", "3gpp", "webm", "mkv", "avi", "m4v")
 
-/** 从系统默认相册（ACTION_GET_CONTENT chooser）返回的 Intent 中提取选中 URI（支持单选 data 与多选 clipData）。 */
+/**
+ * 从 TIM 相册 / 系统选择器返回的 Intent 中提取选中项：
+ * - TIM 相册（PhotoConst.START_ACTIVITY_FOR_RESULT=true）返回 PhotoConst.PHOTO_PATHS 本地路径列表
+ *   （单张另有 SINGLE_PHOTO_PATH）；
+ * - 系统选择器返回 content:// URI（单选 data / 多选 clipData）。
+ */
 private fun extractPickedUris(data: Intent?): List<Uri> {
     if (data == null) return emptyList()
     val result = ArrayList<Uri>()
+    val paths = ArrayList<String>()
+    data.getStringArrayListExtra("PhotoConst.PHOTO_PATHS")?.let { paths += it }
+    data.getStringExtra("PhotoConst.SINGLE_PHOTO_PATH")?.takeIf { it.isNotBlank() }?.let { paths += it }
+    data.getStringArrayListExtra("input_full_screen_mode_result")?.let { paths += it }
+    paths.forEach { path ->
+        if (path.isNotBlank()) {
+            val file = File(path)
+            if (file.isFile) result += Uri.fromFile(file)
+        }
+    }
     val clip = data.clipData
     if (clip != null) {
         for (i in 0 until clip.itemCount) {
@@ -3069,6 +3109,27 @@ private fun extractPickedUris(data: Intent?): List<Uri> {
     }
     return result.distinct()
 }
+
+/**
+ * 构造 TIM 内置相册（NewPhotoListActivity）启动 Intent。
+ * 仅在 TIM 宿主（com.tencent.tim）内可用；独立 App / 非宿主返回 null 由调用方回退原生照片选择器。
+ */
+private fun buildTimAlbumIntent(context: Context): Intent? = runCatching {
+    if (context.packageName != "com.tencent.tim") return@runCatching null
+    Class.forName(
+        "com.tencent.mobileqq.activity.photo.album.NewPhotoListActivity",
+        false,
+        context.classLoader,
+    )
+    Intent()
+        .setClassName(context.packageName, "com.tencent.mobileqq.activity.photo.album.NewPhotoListActivity")
+        .putExtra("PhotoConst.START_ACTIVITY_FOR_RESULT", true)
+        .putExtra("PhotoConst.MAXUM_SELECTED_NUM", MAX_PICK_IMAGES)
+        .putExtra("PhotoConst.IS_SINGLE_MODE", false)
+        .putExtra("PhotoConst.SHOW_ALBUM", true)
+        .putExtra("PhotoConst.INIT_ACTIVITY_PACKAGE_NAME", context.packageName)
+        .putExtra("PhotoConst.INIT_ACTIVITY_CLASS_NAME", "com.tencent.mobileqq.activity.SplashActivity")
+}.getOrNull()
 
 /** 显示名是否像视频文件（扩展名判断）。 */
 private fun isVideoDisplayName(displayName: String?): Boolean {
@@ -3094,6 +3155,7 @@ private fun videoExtensionFor(mime: String, displayName: String?): String {
 }
 
 private fun queryDisplayName(context: Context, uri: Uri): String? = runCatching {
+    if (uri.scheme == "file") return@runCatching uri.path?.let { File(it).name }
     context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
         val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
         if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
