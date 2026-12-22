@@ -168,7 +168,7 @@ fun SettingPagerMaterial(
                             checked = uiState.enableDoubleTapPlusOne,
                             onCheckedChange = actions.onSetDoubleTapPlusOne,
                         )
-                    }
+                    },
                     {
                         SegmentedSwitchItem(
                             icon = Icons.Filled.AccountCircle,

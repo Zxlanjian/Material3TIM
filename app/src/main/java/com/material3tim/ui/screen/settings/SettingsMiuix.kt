@@ -230,7 +230,7 @@ fun SettingPagerMiuix(
                                 checked = uiState.enableDoubleTapPlusOne,
                                 onCheckedChange = actions.onSetDoubleTapPlusOne,
                             )
-                        }
+                        },
                         CardItem("chatTopBarAvatar") {
                             SwitchPreference(
                                 title = stringResource(R.string.settings_chat_top_bar_avatar),

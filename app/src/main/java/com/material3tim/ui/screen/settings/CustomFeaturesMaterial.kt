@@ -446,7 +446,7 @@ fun CustomFeaturesMaterial(custom: ChatCustomizationState) {
                                 ChatCustomizationStore.setMenuActionVisible("PLUS_ONE", visible)
                             },
                         )
-                    }
+                    },
                     {
                         SegmentedSwitchItem(
                             title = stringResource(R.string.custom_menu_copy),
