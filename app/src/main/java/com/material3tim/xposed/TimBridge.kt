@@ -9288,7 +9288,7 @@ internal object TimBridge {
                     "group=${meta?.isGroup == true}",
             )
         }
-        val (described, parts) = describeElementsWithParts(elements, msgId)
+        val (described, parts) = describeElementsWithParts(elements, msgId, chatId, senderName)
         probeDowngradeText(msgId, described, elements)
         // probe：map 出口实况（每消息一次）——type/elementId/path 全打，定位
         // 「图片 #170px」消息的真实形态与 pic thumb 触发条件为何不满足。
@@ -9354,12 +9354,30 @@ internal object TimBridge {
             atMe = atMe,
             type = described.type,
             content = if (described.isPoke) {
-                if (isMe) "你${described.pokeAction}对方" else "$senderName${described.pokeAction}你"
+                val pokeContent = when {
+                    described.pokeText.isNotBlank() -> described.pokeText
+                    isMe -> {
+                        val targetName = if (meta != null && !meta.isGroup) {
+                            cleanDisplayName(meta.name, "对方", meta.peerUid, meta.peerUin.toString())
+                        } else {
+                            "对方"
+                        }
+                        "我${described.pokeAction}${targetName}"
+                    }
+                    else -> "${senderName}${described.pokeAction}我"
+                }
+                Log.i(
+                    TAG,
+                    "poke: map msg=$msgId chat=$chatId isMe=$isMe action=${described.pokeAction} " +
+                        "pokeText=${described.pokeText.take(60)} content=$pokeContent",
+                )
+                pokeContent
             } else {
                 described.content
             },
             isPoke = described.isPoke,
             pokeAction = described.pokeAction,
+            pokeText = described.pokeText,
             timeLabel = timeLabel,
             isRead = true,
             sendState = sendState,
@@ -9496,6 +9514,8 @@ internal object TimBridge {
         val faceServerId: Int = 0,
         val isPoke: Boolean = false,
         val pokeAction: String = "",
+        /** 完整戳一戳灰字（GrayTip JSON 解析，如「我戳了戳张三」；空则回退 mapMsgRecord 拼接）。 */
+        val pokeText: String = "",
     )
 
     // ---------------------------------------------------------------------
@@ -10910,8 +10930,124 @@ internal object TimBridge {
         }.getOrNull()?.takeIf { it.isNotEmpty() }
     }
 
-    private fun grayTipText(gray: Any?): String {
+    private data class PokeGrayInfo(
+        val action: String,
+        val text: String,
+        val senderName: String,
+        val targetName: String,
+        val senderIsMe: Boolean,
+        val targetIsMe: Boolean,
+    )
+
+    /** GrayTip JSON 的 qq 项是否指向当前登录账号（uid / uin / nm 三路比对）。 */
+    private fun pokeQqIsSelf(
+        item: org.json.JSONObject,
+        selfUid: String,
+        selfUin: String,
+        selfNick: String,
+    ): Boolean {
+        val uid = item.optString("uid").trim()
+        val uin = item.optString("uin").trim()
+        val nm = item.optString("nm").trim()
+        if (uid.isNotEmpty() && selfUid.isNotEmpty() && uid == selfUid) return true
+        if (uin.isNotEmpty() && selfUin.isNotEmpty() && uin == selfUin) return true
+        // QQ 原生 JsonGrayTipsUtils 也用「我」判断自己（服务端有时不回 uid/uin）。
+        if (nm == "我") return true
+        if (selfNick.isNotEmpty() && nm == selfNick) return true
+        return false
+    }
+
+    /** 解析戳一戳 GrayTip 里的 qq 名字：nm → 群成员缓存 → 调用方兜底 → 私聊对端名 → 「对方」。 */
+    private fun resolvePokeQqName(
+        item: org.json.JSONObject,
+        chatId: String,
+        fallback: String,
+    ): String {
+        val uid = item.optString("uid").trim()
+        val uin = item.optString("uin").trim()
+        val nm = item.optString("nm").trim()
+        val meta = chatMeta[chatId]
+        val cleaned = cleanDisplayName(nm, "", uid, uin)
+        if (cleaned.isNotEmpty()) return cleaned
+        if (meta?.isGroup == true) {
+            val member = groupMembersCache[meta.groupCode]?.list?.firstOrNull { m ->
+                (uid.isNotEmpty() && m.uid == uid) || (uin.isNotEmpty() && m.uin == uin)
+            }
+            val memberName = member?.name?.trim().orEmpty()
+            if (memberName.isNotEmpty()) return memberName
+        }
+        if (fallback.isNotBlank()) return fallback
+        if (meta != null && !meta.isGroup) {
+            val peer = cleanDisplayName(meta.name, "", meta.peerUid, meta.peerUin.toString())
+            if (peer.isNotEmpty()) return peer
+        }
+        return "对方"
+    }
+
+    /**
+     * 解析戳一戳的 JSON 灰条（JsonGrayTipElement.jsonStr）：
+     * items 里 nor 的 txt 是动作（如「戳了戳」），按顺序出现的两个 qq 项分别是发送者与目标。
+     * 只识别动作像戳一戳的 JSON，避免把其他带 qq 项的 JSON 灰条误判为戳一戳。
+     */
+    private fun parsePokeGrayTip(
+        gray: Any?,
+        chatId: String = "",
+        fallbackSenderName: String = "",
+    ): PokeGrayInfo? {
+        if (gray == null) return null
+        return runCatching {
+            val jsonElement = invokeGetter(gray, "getJsonGrayTipElement") ?: return@runCatching null
+            val jsonStr = (invokeGetter(jsonElement, "getJsonStr") as? String)
+                ?.takeIf { it.isNotBlank() } ?: return@runCatching null
+            val root = org.json.JSONObject(jsonStr)
+            val items = root.optJSONArray("items") ?: return@runCatching null
+            val qqItems = ArrayList<org.json.JSONObject>()
+            val actionBuilder = StringBuilder()
+            for (i in 0 until items.length()) {
+                val item = items.optJSONObject(i) ?: continue
+                when (item.optString("type")) {
+                    "nor" -> {
+                        val txt = item.optString("txt").trim()
+                        if (txt.isNotEmpty()) actionBuilder.append(txt)
+                    }
+                    "qq" -> qqItems.add(item)
+                }
+            }
+            val action = actionBuilder.toString().trim()
+            if (qqItems.size < 2 || action.isBlank()) return@runCatching null
+            val knownActions = listOf("戳了戳", "比了个心", "点了赞", "心碎了", "嗨起来", "放大招")
+            if (!action.contains("戳") && knownActions.none { action.contains(it) }) {
+                return@runCatching null
+            }
+            val runtime = appRuntime()
+            val selfUid = myUid ?: runCatching {
+                runtime?.javaClass?.getMethod("getCurrentUid")?.invoke(runtime) as? String
+            }.getOrNull().orEmpty()
+            val selfUin = myUin ?: runCatching {
+                runtime?.javaClass?.getMethod("getCurrentAccountUin")?.invoke(runtime) as? String
+            }.getOrNull().orEmpty()
+            val selfNick = runCatching {
+                runtime?.javaClass?.getMethod("getCurrentNickname")?.invoke(runtime) as? String
+            }.getOrNull().orEmpty().trim()
+            val senderItem = qqItems[0]
+            val targetItem = qqItems[1]
+            val senderIsMe = pokeQqIsSelf(senderItem, selfUid, selfUin, selfNick)
+            val targetIsMe = pokeQqIsSelf(targetItem, selfUid, selfUin, selfNick)
+            val senderName = if (senderIsMe) "我" else resolvePokeQqName(senderItem, chatId, fallbackSenderName)
+            val targetName = if (targetIsMe) "自己" else resolvePokeQqName(targetItem, chatId, "")
+            val text = when {
+                senderIsMe -> "我${action}${targetName}"
+                targetIsMe -> "${senderName}${action}我"
+                else -> "${senderName}${action}${targetName}"
+            }
+            PokeGrayInfo(action, text, senderName, targetName, senderIsMe, targetIsMe)
+        }.getOrNull()
+    }
+
+    private fun grayTipText(gray: Any?, chatId: String = "", senderName: String = ""): String {
         if (gray == null) return "[系统消息]"
+        // 0) 戳一戳 JSON 灰条：recentAbstract 可能截断名字，优先按 items 完整拼接。
+        parsePokeGrayTip(gray, chatId, senderName)?.let { return it.text }
         // 1) JSON 灰条：recentAbstract 通常就是一句可读摘要
         val json = invokeGetter(gray, "getJsonGrayTipElement")
         if (json != null) {
@@ -11459,6 +11595,8 @@ internal object TimBridge {
     private fun describeElementsWithParts(
         elements: List<*>,
         msgId: Long,
+        chatId: String = "",
+        senderName: String = "",
     ): Pair<ElementInfo, List<ChatPart>> {
         val picElementCount = elements.count { element ->
             element != null &&
@@ -11480,7 +11618,7 @@ internal object TimBridge {
             if (element == null) continue
             // 聊天记录（合并转发）等特殊元素：保持原解析路径。
             if (invokeGetter(element, "getMultiForwardMsgElement") != null) {
-                return describeElements(elements, msgId) to emptyList()
+                return describeElements(elements, msgId, chatId, senderName) to emptyList()
             }
             when ((invokeGetter(element, "getElementType") as? Number)?.toInt()) {
                 ELEMENT_TYPE_TEXT -> {
@@ -11498,11 +11636,11 @@ internal object TimBridge {
                     val faceIndex = (face?.let { invokeGetter(it, "getFaceIndex") } as? Number)?.toInt() ?: 0
                     val pokeFallback = faceType == 5 && faceIndex == 0 && faceText.isBlank()
                     if (pokeType > 0 || vaspokeId > 0 || pokeFallback) {
-                        return describeElements(elements, msgId) to emptyList()
+                        return describeElements(elements, msgId, chatId, senderName) to emptyList()
                     }
                     if (isSuperEmojiFace(face)) {
                         if (elements.size == 1) {
-                            return describeElements(elements, msgId) to emptyList()
+                            return describeElements(elements, msgId, chatId, senderName) to emptyList()
                         }
                         val rawFaceIndex =
                             (face?.let { invokeGetter(it, "getFaceIndex") } as? Number)?.toInt() ?: 0
@@ -11641,15 +11779,15 @@ internal object TimBridge {
                         .trim()
                     if (plain.isNotBlank()) textBuffer.append(plain)
                 }
-                else -> return describeElements(elements, msgId) to emptyList()
+                else -> return describeElements(elements, msgId, chatId, senderName) to emptyList()
             }
         }
         flushText()
-        if (parts.isEmpty()) return describeElements(elements, msgId) to emptyList()
+        if (parts.isEmpty()) return describeElements(elements, msgId, chatId, senderName) to emptyList()
         if (parts.size == 1) {
             // 单元素消息：与原 describeElements 输出保持一致（不引入 parts 渲染路径）。
             val part = parts[0]
-            if (part.isSystemFace) return describeElements(elements, msgId) to emptyList()
+            if (part.isSystemFace) return describeElements(elements, msgId, chatId, senderName) to emptyList()
             return when (part.kind) {
                 ChatPartKind.TEXT -> ElementInfo(
                     ChatMessageType.TEXT,
@@ -11704,7 +11842,12 @@ internal object TimBridge {
         return primary to parts
     }
 
-    private fun describeElements(elements: List<*>, msgId: Long): ElementInfo {
+    private fun describeElements(
+        elements: List<*>,
+        msgId: Long,
+        chatId: String = "",
+        senderName: String = "",
+    ): ElementInfo {
         for ((index, element) in elements.withIndex()) {
             if (element == null) continue
             // 聊天记录（合并转发）：elementType 不固定，直接用 multiForwardMsgElement 判断
@@ -11894,11 +12037,30 @@ internal object TimBridge {
                     )
                 }
 
-                ELEMENT_TYPE_GRAY_TIP ->
+                ELEMENT_TYPE_GRAY_TIP -> {
+                    val gray = invokeGetter(element, "getGrayTipElement")
+                    val poke = parsePokeGrayTip(gray, chatId, senderName)
+                    if (poke != null) {
+                        Log.i(
+                            TAG,
+                            "poke: grayTip msg=$msgId chat=$chatId action=${poke.action} " +
+                                "sender=${poke.senderName} target=${poke.targetName} " +
+                                "senderIsMe=${poke.senderIsMe} targetIsMe=${poke.targetIsMe} text=${poke.text}",
+                        )
+                        return ElementInfo(
+                            type = ChatMessageType.SYSTEM,
+                            content = poke.text,
+                            elementId = (invokeGetter(element, "getElementId") as? Number)?.toLong() ?: 0L,
+                            isPoke = true,
+                            pokeAction = poke.action,
+                            pokeText = poke.text,
+                        )
+                    }
                     return ElementInfo(
                         ChatMessageType.SYSTEM,
-                        grayTipText(invokeGetter(element, "getGrayTipElement")),
+                        grayTipText(gray, chatId, senderName),
                     )
+                }
 
                 ELEMENT_TYPE_MARKET_FACE -> return describeMarketFaceElement(element, msgId)
 
@@ -11909,9 +12071,20 @@ internal object TimBridge {
                     // 戳一戳：TIM 用 FaceElement(pokeType/vaspokeId) 承载，按系统灰字展示。
                     val pokeType = (face?.let { invokeGetter(it, "getPokeType") } as? Number)?.toInt() ?: 0
                     val vaspokeId = (face?.let { invokeGetter(it, "getVaspokeId") } as? Number)?.toInt() ?: 0
-                    if (pokeType > 0 || vaspokeId > 0) {
+                    val faceType = (face?.let { invokeGetter(it, "getFaceType") } as? Number)?.toInt() ?: 0
+                    val faceIndex = (face?.let { invokeGetter(it, "getFaceIndex") } as? Number)?.toInt() ?: 0
+                    // 回包兜底：与 describeElementsWithParts 对齐，faceType==5 是戳一戳专用类型。
+                    val pokeFallback = faceType == 5 && faceIndex == 0 && faceText.isBlank()
+                    if (pokeType > 0 || vaspokeId > 0 || pokeFallback) {
                         val summary = (face?.let { invokeGetter(it, "getSpokeSummary") } as? String).orEmpty()
-                        val action = pokeActionText(pokeType, summary)
+                        val vaspokeName = (face?.let { invokeGetter(it, "getVaspokeName") } as? String).orEmpty()
+                        val action = pokeActionText(pokeType, summary.ifBlank { vaspokeName })
+                        Log.i(
+                            TAG,
+                            "poke: face msg=$msgId chat=$chatId faceType=$faceType faceIndex=$faceIndex " +
+                                "pokeType=$pokeType vaspokeId=$vaspokeId faceText=$faceText " +
+                                "spokeSummary=$summary vaspokeName=$vaspokeName fallback=$pokeFallback action=$action",
+                        )
                         return ElementInfo(
                             type = ChatMessageType.SYSTEM,
                             content = action,
