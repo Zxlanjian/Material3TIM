@@ -247,6 +247,7 @@ internal fun ChatMembersMiuix(
         members.filter { it.isOwner } + members.filter { it.isAdmin && !it.isOwner }
     }
     val listState = rememberLazyListState()
+    val scrollBehavior = MiuixScrollBehavior()
     val chatCustom by ChatCustomizationStore.state.collectAsState()
     // 「消息页搜索跟随卡片滑动」开关同步控制群成员页：开启时搜索栏作为列表首项跟随滚动。
     val followListSearch = chatCustom.homeSearchFollowList
@@ -283,6 +284,14 @@ internal fun ChatMembersMiuix(
     }
     // 索引条拖动会高频回调：取消上一个滚动协程，拖动即时定位、点击平滑滚动，避免动画叠加。
     val indexScrollJob = remember { mutableStateOf<Job?>(null) }
+    // scrollToItem / animateScrollToItem 不经过 nestedScroll：按列表实际位置同步顶栏状态，
+    // 否则可展开顶栏的 collapsedFraction 停在 0，渐进模糊 band 不显示（顶栏变透明）；拖回顶部时复原。
+    val syncTopBarScrollState: () -> Unit = {
+        val scrolled = listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+        val state = scrollBehavior.state
+        state.contentOffset = if (scrolled) minOf(state.contentOffset, -1f) else 0f
+        state.heightOffset = if (scrolled && state.heightOffsetLimit != 0f) state.heightOffsetLimit else 0f
+    }
     val onSelectIndex: (Char?, Boolean) -> Unit = { entry, animate ->
         val target = if (entry == null) {
             indexSlots.indexOf("privileged_title").takeIf { it >= 0 } ?: 0
@@ -292,12 +301,12 @@ internal fun ChatMembersMiuix(
         indexScrollJob.value?.cancel()
         indexScrollJob.value = scope.launch {
             if (animate) listState.animateScrollToItem(target) else listState.scrollToItem(target)
+            syncTopBarScrollState()
         }
     }
     val indexLetters = remember(groups) { groups.map { it.first } }
     val enableBlur = LocalEnableBlur.current
     val density = LocalDensity.current
-    val scrollBehavior = MiuixScrollBehavior()
     val dynamicTopPadding by remember {
         derivedStateOf { 12.dp * (1f - scrollBehavior.state.collapsedFraction) }
     }

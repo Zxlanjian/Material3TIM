@@ -247,6 +247,14 @@ fun ContactsPagerMiuix(
     }
     // 索引条拖动会高频回调：取消上一个滚动协程，拖动即时定位、点击平滑滚动，避免动画叠加。
     val indexScrollJob = remember { mutableStateOf<Job?>(null) }
+    // 索引条滚动不经过 nestedScroll，按列表实际位置同步顶栏状态（可展开时驱动 collapsedFraction
+    // 渐进模糊，固定小顶栏时驱动 contentOffset 标题显隐）；拖回顶部时复原。
+    val syncTopBarScrollState: () -> Unit = {
+        val scrolled = lazyListState.firstVisibleItemIndex > 0 || lazyListState.firstVisibleItemScrollOffset > 0
+        val state = scrollBehavior.state
+        state.contentOffset = if (scrolled) minOf(state.contentOffset, -1f) else 0f
+        state.heightOffset = if (scrolled && state.heightOffsetLimit != 0f) state.heightOffsetLimit else 0f
+    }
     val onSelectIndex: (Char?, Boolean) -> Unit = { entry, animate ->
         val target = if (entry == null) {
             slots.indexOf("pinned_header").takeIf { it >= 0 } ?: 0
@@ -256,6 +264,7 @@ fun ContactsPagerMiuix(
         indexScrollJob.value?.cancel()
         indexScrollJob.value = scope.launch {
             if (animate) lazyListState.animateScrollToItem(target) else lazyListState.scrollToItem(target)
+            syncTopBarScrollState()
         }
     }
     val indexLetters = remember(groups) { groups.map { it.first } }
