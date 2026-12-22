@@ -73,7 +73,7 @@ internal fun createShareableImageUri(context: Context, file: File): Uri? {
 
 /**
  * 读取系统剪贴板里的图片 URI：
- * - 优先看 [ClipDescription] 是否声明 image/*；或每个 item 的 uri / intent.data 经 resolver 解析为 image/*；
+ * - 优先看 [ClipDescription] 是否声明 image 类型；或每个 item 的 uri / intent.data 经 resolver 解析为 image 类型；
  * - 纯文本剪贴板（含「[图片]」占位文字）不视为图片，返回 null。
  */
 internal fun clipboardImageUri(context: Context): Uri? = runCatching {
@@ -98,7 +98,7 @@ internal fun clipboardImageUri(context: Context): Uri? = runCatching {
     null
 }.getOrNull()
 
-/** 按扩展名推断图片 MIME（MediaStore 里 createShareableImageUri 写的是通配 image/*，不能直接当实际类型）。 */
+/** 按扩展名推断图片 MIME（MediaStore 里 createShareableImageUri 写的是 image 通配类型，不能直接当实际类型）。 */
 private fun guessImageMime(file: File): String = when (file.extension.lowercase()) {
     "jpg", "jpeg" -> "image/jpeg"
     "gif" -> "image/gif"
@@ -112,7 +112,7 @@ private fun guessImageMime(file: File): String = when (file.extension.lowercase(
 
 /**
  * 把本地图片文件写入系统剪贴板：
- * 用 [createShareableImageUri] 生成可被其他 App 读取的 content URI，再构造带 image/* 声明的 ClipData；
+ * 用 [createShareableImageUri] 生成可被其他 App 读取的 content URI，再构造带 image 类型声明的 ClipData；
  * 失败返回 false（调用方负责提示），不抛异常。
  */
 internal fun copyImageFileToClipboard(context: Context, file: File): Boolean {

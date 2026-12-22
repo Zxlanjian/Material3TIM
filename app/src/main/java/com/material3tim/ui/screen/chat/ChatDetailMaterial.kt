@@ -3193,8 +3193,8 @@ private fun ChatInputBarMaterial(
                         // 文本选择菜单追加「粘贴图片」：剪贴板含图片时点击即把图片加入待发送预览。
                         .appendTextContextMenuComponents {
                             if (hasClipboardImage(appContext)) {
-                                item(key = "clipboard_image", label = pasteImageLabel) { session ->
-                                    session.close()
+                                item(key = "clipboard_image", label = pasteImageLabel) {
+                                    close()
                                     scope.launch { stageClipboardImageToComposer(appContext, composer) }
                                 }
                             }
