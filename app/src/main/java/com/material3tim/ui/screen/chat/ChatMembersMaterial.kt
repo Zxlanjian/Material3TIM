@@ -89,6 +89,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.material3tim.R
 import com.material3tim.data.model.ChatMember
 import com.material3tim.data.repository.ChatCustomizationStore
@@ -556,7 +557,7 @@ private fun MemberListMaterial(
                 active = { activeEntry },
                 activeColor = MaterialTheme.colorScheme.primary,
                 inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                textStyle = MaterialTheme.typography.labelSmall,
+                textStyle = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .padding(end = 2.dp),

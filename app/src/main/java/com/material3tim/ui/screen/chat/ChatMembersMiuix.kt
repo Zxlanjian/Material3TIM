@@ -598,7 +598,7 @@ internal fun ChatMembersMiuix(
                     active = { activeEntry },
                     activeColor = colorScheme.primary,
                     inactiveColor = colorScheme.onSurfaceVariantSummary,
-                    textStyle = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                    textStyle = TextStyle(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Medium),
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(end = 2.dp),
@@ -613,7 +613,7 @@ internal fun ChatMembersMiuix(
                     onSelect = onSelectIndex,
                     bubbleContainerColor = colorScheme.primaryContainer,
                     bubbleContentColor = colorScheme.onPrimaryContainer,
-                    bubbleShape = RoundedCornerShape(18.dp),
+                    bubbleShape = RoundedCornerShape(16.dp),
                     bubbleElevation = 2.dp,
                 )
             }
