@@ -2298,7 +2298,8 @@ private fun ChatDetailContent(
             )
         }
         val onRecalledTipClick: (ChatMessage) -> Unit = click@{ tip ->
-            // 自己撤回的撤回提示（「你撤回了一条消息」）：把当时保存的原消息恢复到输入框重新编辑。
+            // 自己撤回的撤回提示（「你/您撤回了一条消息」或 TIM 英文 "The message was deleted."）：
+            // 把当时保存的原消息恢复到输入框重新编辑。
             if (isSelfRecallTipText(tip.content)) {
                 val targetId = pickOwnRecalledIdForTip(
                     tip = tip,
@@ -2310,9 +2311,13 @@ private fun ChatDetailContent(
                 val original = targetId?.let { ownRecalledOriginals[it] }
                 if (targetId == null || original == null) {
                     // 原消息已不在（例如重进页面后状态重置）：静默。
-                    Log.i("Material3Tim", "recall: self tip click no saved original tip=${tip.content.take(20)}")
+                    Log.i("Material3Tim", "recall: self tip click no saved original tip=${tip.content.take(40)}")
                     return@click
                 }
+                Log.i(
+                    "Material3Tim",
+                    "recall: self tip click matched msgId=$targetId tip=${tip.content.take(40)}",
+                )
                 restoreOwnRecalledForReedit(targetId, original)
                 return@click
             }
@@ -2524,12 +2529,39 @@ internal data class ChatScrollAnchor(
 )
 
 /**
- * 撤回灰字是否为自己撤回（TIM 文案「你撤回了一条消息」，兼容空格/「我」等变体）。
+ * 撤回灰字是否为自己撤回：
+ * - 中文：「你/您/我撤回（了）一条消息」及空格变体；
+ * - 英文：TIM 部分场景返回 "The message was deleted." / "You recalled ..."。
  * 只按文案判断：灰条消息的 isMe 由消息发送者 uid 决定，撤回灰条不可靠。
  */
-private fun isSelfRecallTipText(text: String): Boolean =
-    text.contains("你撤回") || text.contains("你 撤回") ||
-        text.contains("我撤回") || text.contains("你撤回了")
+internal fun isSelfRecallTipText(text: String): Boolean {
+    val t = text.trim()
+    if (t.isEmpty()) return false
+    val lower = t.lowercase(Locale.ROOT)
+    if (lower.contains("the message was deleted") || lower.contains("message was deleted") ||
+        lower.contains("you recalled")
+    ) {
+        return true
+    }
+    return t.contains("你撤回") || t.contains("您撤回") || t.contains("你 撤回") ||
+        t.contains("您 撤回") || t.contains("我撤回") || t.contains("你撤回了") ||
+        t.contains("您撤回了")
+}
+
+/** 撤回类灰字（含 TIM 英文自我撤回提示）：可点击触发重编辑或定位原消息。 */
+internal fun isRecallTipText(text: String): Boolean =
+    text.contains("撤回") || isSelfRecallTipText(text)
+
+/**
+ * 撤回灰字展示文案：开启「撤回后重新编辑」时，自己的撤回提示统一显示为
+ * 「您撤回了一条消息，点击重新编辑」；开关关闭或他人撤回提示保持原文。
+ */
+@Composable
+internal fun recallTipDisplayText(message: ChatMessage): String {
+    if (!isSelfRecallTipText(message.content)) return message.content
+    if (!LocalChatCustomization.current.recallReedit) return message.content
+    return stringResource(R.string.chat_self_recall_reedit_tip)
+}
 
 /** 点击自己撤回的灰字提示时，选出对应的原消息 key：优先取时间最接近提示的原消息。 */
 private fun pickOwnRecalledIdForTip(

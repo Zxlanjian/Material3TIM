@@ -1322,8 +1322,8 @@ internal fun ChatMessageItemMaterial(
         }
         if (message.type == ChatMessageType.SYSTEM) {
             SystemMessageMaterial(
-                text = message.content,
-                onClick = if (message.content.contains("撤回")) {
+                text = recallTipDisplayText(message),
+                onClick = if (isRecallTipText(message.content)) {
                     LocalRecalledTipClick.current?.let { callback -> { callback(message) } }
                 } else {
                     null
@@ -3785,9 +3785,12 @@ private fun ReplyQuoteMaterial(message: ChatMessage, onClick: () -> Unit = {}) {
         defaultContent = if (isMe) colorScheme.onPrimary else colorScheme.onSurface,
     )
     val customColor = quoteBubbleColors.isCustom
-    val quoteBackground = if (customColor) quoteBubbleColors.container else colorScheme.surfaceContainerHigh
-    val quoteAccent = if (customColor) quoteBubbleColors.content else colorScheme.primary
-    val quoteBody = if (customColor) {
+    // 自己的消息：引用条始终跟随自己气泡底色（默认主题 primary/onPrimary，自定义时跟随自定义色）；
+    // 对方消息：仅开启自定义气泡颜色时跟随，否则保持原浅灰 card 样式。
+    val followBubbleColor = isMe || customColor
+    val quoteBackground = if (followBubbleColor) quoteBubbleColors.container else colorScheme.surfaceContainerHigh
+    val quoteAccent = if (followBubbleColor) quoteBubbleColors.content else colorScheme.primary
+    val quoteBody = if (followBubbleColor) {
         quoteBubbleColors.content.copy(alpha = 0.78f)
     } else {
         colorScheme.onSurfaceVariant
@@ -3841,9 +3844,12 @@ private fun ReplyComposerBarMaterial(target: ChatMessage, onClear: () -> Unit) {
         defaultContent = if (target.isMe) colorScheme.onPrimary else colorScheme.onSurface,
     )
     val customColor = barBubbleColors.isCustom
-    val barBackground = if (customColor) barBubbleColors.container else colorScheme.surfaceContainerHigh
-    val barAccent = if (customColor) barBubbleColors.content else colorScheme.primary
-    val barBody = if (customColor) barBubbleColors.content.copy(alpha = 0.78f) else colorScheme.onSurfaceVariant
+    // 回复的是自己的消息时引用条同样跟随自己气泡底色（默认 primary/onPrimary）；
+    // 回复对方消息时只有开启自定义气泡颜色才跟随。
+    val followBubbleColor = target.isMe || customColor
+    val barBackground = if (followBubbleColor) barBubbleColors.container else colorScheme.surfaceContainerHigh
+    val barAccent = if (followBubbleColor) barBubbleColors.content else colorScheme.primary
+    val barBody = if (followBubbleColor) barBubbleColors.content.copy(alpha = 0.78f) else colorScheme.onSurfaceVariant
     Row(
         modifier = Modifier
             .fillMaxWidth()
