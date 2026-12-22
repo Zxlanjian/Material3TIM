@@ -209,6 +209,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -251,6 +252,7 @@ import com.material3tim.ui.component.material.ExpressiveToggleButton
 import com.material3tim.ui.component.material.OffsetAnchoredExpressiveMenu
 import com.material3tim.ui.component.material.expressiveToggleButtonColors
 import com.material3tim.ui.component.SuperEmojiAnimation
+import com.material3tim.ui.component.NoOpTextToolbar
 import com.material3tim.ui.component.SystemFaceAnimation
 import com.material3tim.ui.component.DataLineAvatar
 import com.material3tim.ui.component.ime.ChatImeController
@@ -2112,19 +2114,22 @@ private fun TextBubbleMaterial(
                 }
             } else {
                 Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
-                    SelectionContainer(
-                        state = selectionState,
-                        modifier = Modifier.onGloballyPositioned {
-                            onSelectableTextBounds(0, it.boundsInRoot())
-                        },
-                    ) {
-                        Text(
-                            text = linkifyContent(
-                                message.content,
-                                if (message.isMe) content else MaterialTheme.colorScheme.primary,
-                            ),
-                            style = messageBodyStyle,
-                        )
+                    // 隐藏系统文本选择工具栏（复制/朗读浮条），复制走消息长按菜单。
+                    CompositionLocalProvider(LocalTextToolbar provides NoOpTextToolbar) {
+                        SelectionContainer(
+                            state = selectionState,
+                            modifier = Modifier.onGloballyPositioned {
+                                onSelectableTextBounds(0, it.boundsInRoot())
+                            },
+                        ) {
+                            Text(
+                                text = linkifyContent(
+                                    message.content,
+                                    if (message.isMe) content else MaterialTheme.colorScheme.primary,
+                                ),
+                                style = messageBodyStyle,
+                            )
+                        }
                     }
                 }
             }
@@ -2235,6 +2240,7 @@ private fun InlinePartsBubbleMaterial(
     ) {
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.ui.platform.LocalUriHandler provides uriHandler,
+            LocalTextToolbar provides NoOpTextToolbar,
         ) {
             Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
                 SelectionContainer(
@@ -2339,6 +2345,7 @@ private fun MultiPartBubbleMaterial(
     ) {
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.ui.platform.LocalUriHandler provides uriHandler,
+            LocalTextToolbar provides NoOpTextToolbar,
         ) {
             SelectionContainer(state = selectionState) {
             Column(

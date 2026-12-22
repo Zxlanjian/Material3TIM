@@ -169,6 +169,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -201,6 +202,7 @@ import com.material3tim.data.model.ChatPartKind
 import com.material3tim.data.model.isPlaceholderDisplayName
 import com.material3tim.ui.component.ChatAvatar
 import com.material3tim.ui.component.SuperEmojiAnimation
+import com.material3tim.ui.component.NoOpTextToolbar
 import com.material3tim.ui.component.SystemFaceAnimation
 import com.material3tim.ui.component.DataLineAvatar
 import com.material3tim.ui.component.ime.ChatImeController
@@ -2080,22 +2082,25 @@ private fun TextBubbleMiuix(
 
                 }
             } else {
-                SelectionContainer(
-                    state = selectionState,
-                    modifier = Modifier.onGloballyPositioned {
-                        onSelectableTextBounds(0, it.boundsInRoot())
-                    },
-                ) {
-                    Text(
-                        // 自己气泡背景是 primary，链接再用 primary 会看不见：改用内容色 + 下划线。
-                        text = linkifyContent(
-                            message.content,
-                            if (message.isMe) content else colorScheme.primary,
-                        ),
-                        fontSize = customMessageFontSize(15f),
-                        fontWeight = customMessageFontWeight(),
-                        color = content,
-                    )
+                // 隐藏系统文本选择工具栏（复制/朗读浮条），复制走消息长按菜单。
+                CompositionLocalProvider(LocalTextToolbar provides NoOpTextToolbar) {
+                    SelectionContainer(
+                        state = selectionState,
+                        modifier = Modifier.onGloballyPositioned {
+                            onSelectableTextBounds(0, it.boundsInRoot())
+                        },
+                    ) {
+                        Text(
+                            // 自己气泡背景是 primary，链接再用 primary 会看不见：改用内容色 + 下划线。
+                            text = linkifyContent(
+                                message.content,
+                                if (message.isMe) content else colorScheme.primary,
+                            ),
+                            fontSize = customMessageFontSize(15f),
+                            fontWeight = customMessageFontWeight(),
+                            color = content,
+                        )
+                    }
                 }
             }
         }
@@ -2202,20 +2207,22 @@ private fun InlinePartsBubbleMiuix(
             .background(container)
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        SelectionContainer(
-            state = selectionState,
-            modifier = Modifier.onGloballyPositioned {
-                onSelectableTextBounds(0, it.boundsInRoot())
-            },
-        ) {
-            androidx.compose.material3.Text(
-                text = annotated,
-                inlineContent = inlineContent,
-                fontSize = customMessageFontSize(15f),
-                lineHeight = customMessageFontSize(20f),
-                fontWeight = customMessageFontWeight(),
-                color = content,
-            )
+        CompositionLocalProvider(LocalTextToolbar provides NoOpTextToolbar) {
+            SelectionContainer(
+                state = selectionState,
+                modifier = Modifier.onGloballyPositioned {
+                    onSelectableTextBounds(0, it.boundsInRoot())
+                },
+            ) {
+                androidx.compose.material3.Text(
+                    text = annotated,
+                    inlineContent = inlineContent,
+                    fontSize = customMessageFontSize(15f),
+                    lineHeight = customMessageFontSize(20f),
+                    fontWeight = customMessageFontWeight(),
+                    color = content,
+                )
+            }
         }
     }
 }
@@ -2298,6 +2305,7 @@ private fun MultiPartBubbleMiuix(
     val uriHandler = remember(context) { openLinkHandler(context) }
     androidx.compose.runtime.CompositionLocalProvider(
         androidx.compose.ui.platform.LocalUriHandler provides uriHandler,
+        LocalTextToolbar provides NoOpTextToolbar,
     ) {
         SelectionContainer(state = selectionState) {
         Column(
