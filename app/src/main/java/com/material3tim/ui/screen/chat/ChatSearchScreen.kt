@@ -130,8 +130,8 @@ fun ChatSearchScreen(chatId: String) {
     val hasPendingMedia = resultMessages?.any(::chatSearchNeedsMediaRefresh) == true
     val resultMediaKey = resultMessages?.joinToString(",") { "${it.id}:${it.msgId}" }.orEmpty()
     LaunchedEffect(chatId, keyword, category, retryTick, resultMediaKey, hasPendingMedia) {
-        if (!hasPendingMedia || resultMessages == null) return@LaunchedEffect
-        var current = resultMessages
+        if (!hasPendingMedia) return@LaunchedEffect
+        var current: List<ChatMessage> = resultMessages ?: return@LaunchedEffect
         var attempts = 0
         while (attempts < 12 && current.any(::chatSearchNeedsMediaRefresh)) {
             delay(1200)

@@ -2547,7 +2547,6 @@ private fun ChatDetailContent(
         )
         }
         }
-        }
     }
 }
 

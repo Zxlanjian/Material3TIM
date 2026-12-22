@@ -202,7 +202,7 @@ fun CustomFeaturesMiuix(custom: ChatCustomizationState) {
                                 checked = custom.showMessageTime,
                                 onCheckedChange = ChatCustomizationStore::setShowMessageTime,
                             )
-                        }
+                        },
                         CardItem("galleryPickerSystemDefault") {
                             SwitchPreference(
                                 title = stringResource(R.string.custom_gallery_picker_system),
