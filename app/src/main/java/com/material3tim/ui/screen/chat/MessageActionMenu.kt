@@ -14,7 +14,6 @@ import androidx.compose.material.icons.filled.AddReaction
 import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Undo
@@ -30,6 +29,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -40,6 +40,9 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.IntOffset
 import com.material3tim.R
 import com.material3tim.data.model.ChatMessage
@@ -63,7 +66,6 @@ import androidx.compose.ui.unit.dp
 internal enum class MessageMenuAction(val label: String, val icon: ImageVector) {
     PLUS_ONE("+1", Icons.Filled.AddReaction),
     COPY("复制", Icons.Filled.ContentCopy),
-    SELECT_TEXT("选择文本", Icons.Filled.TextFields),
     COPY_IMAGE("复制图片", Icons.Filled.ContentCopy),
     FORWARD("转发", Icons.Filled.Share),
     MULTI_SELECT("多选", Icons.Filled.Checklist),
@@ -80,7 +82,7 @@ private const val RECALL_TIME_WINDOW_MS = 120_000L
 /**
  * 按消息状态过滤可见的长按菜单动作（顺序与枚举一致）：
  * - 默认全部可见；
- * - 「复制」「选择文本」仅在有文本正文时可见（无文本的图片/表情/文件等不出现）；
+ * - 「复制」仅在有文本正文时可见（无文本的图片/表情/文件等不出现）；
  * - 「复制图片」仅当消息含可复制的普通图片（图片消息 imagePath，或多元素消息中的普通 IMAGE 片段）时可见；
  * - 「撤回」仅当消息有真实 msgId（非本地乐观消息）且在 2 分钟内可见，且满足其一：
  *   * 自己发的消息（TIM 原生时限内）；
@@ -106,7 +108,6 @@ internal fun visibleMessageMenuActions(
         if (action.name in hiddenActions) return@filter false
         when (action) {
             MessageMenuAction.COPY -> copyableMessageText(message) != null
-            MessageMenuAction.SELECT_TEXT -> copyableMessageText(message) != null
             MessageMenuAction.COPY_IMAGE -> copyableMessageImagePath(message) != null
             MessageMenuAction.RECALL -> recallVisible
             MessageMenuAction.AT_SENDER -> atSenderVisible
@@ -199,6 +200,8 @@ internal fun BubbleActionMenuHost(
     canAddToFavorite: Boolean = false,
     /** 开启「双击加一」时：双击气泡触发 +1（与长按菜单的 +1 一致）。 */
     onDoubleTap: (() -> Unit)? = null,
+    /** 气泡内可长按选字的文本区域（root 坐标）：落在这里的长按同时触发消息菜单与系统文本选择。 */
+    selectableTextBounds: Map<Int, Rect> = emptyMap(),
     content: @Composable () -> Unit,
 ) {
     val onMenuAction = LocalMessageMenuAction.current
@@ -241,18 +244,25 @@ internal fun BubbleActionMenuHost(
         )
     }
     val viewConfiguration = LocalViewConfiguration.current
+    var hostCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val latestSelectableTextBounds by rememberUpdatedState(selectableTextBounds)
     Box(
         modifier = modifier
+            .onGloballyPositioned { hostCoordinates = it }
             .pointerInput(message.id) {
                 // 用 Initial pass 自己检测长按：图片/视频/聊天记录等子组件自带 clickable，
                 // 普通 detectTapGestures 会被子组件消费掉，这里保证所有气泡都能长按。
-                // 文本气泡也统一走消息菜单（菜单内「复制」/「复制图片」手动复制），
-                // 不再让长按与文本选区手势争抢导致菜单弹不出。
+                // 文本气泡与消息菜单共存：长按仍弹消息菜单，但文本区不消费事件，
+                // 让子 SelectionContainer 自己完成系统长按选字（选区手柄/工具栏）。
                 awaitEachGesture {
                     val down = awaitFirstDown(
                         requireUnconsumed = false,
                         pass = PointerEventPass.Initial,
                     )
+                    // 按下点是否落在可选文本区：文本区走「共存」分支，其它区域维持消费分支。
+                    val downInRoot = hostCoordinates?.localToRoot(down.position)
+                    val onSelectableText = downInRoot != null &&
+                        latestSelectableTextBounds.values.any { it.contains(downInRoot) }
                     var movedBeyondSlop = false
                     val releasedBeforeLongPress = withTimeoutOrNull(
                         viewConfiguration.longPressTimeoutMillis,
@@ -294,12 +304,24 @@ internal fun BubbleActionMenuHost(
                             down.position.x.roundToInt(),
                             down.position.y.roundToInt(),
                         )
-                        show = true
-                        // 长按已触发：消费后续事件，避免松手时触发子组件点击（打开图片/视频等）。
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            event.changes.forEach { it.consume() }
-                            if (event.changes.none { it.pressed }) break
+                        if (onSelectableText) {
+                            // 文本区：不消费任何指针事件，让 SelectionContainer 正常建立选区；
+                            // 长按后拖动仍由它扩展选区。等抬手再弹菜单，避免菜单 Popup 抢焦点/
+                            // 拦截触摸打断选区建立（松手后菜单与选区手柄同在，均可继续操作）。
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null || !change.pressed) break
+                            }
+                            show = true
+                        } else {
+                            show = true
+                            // 长按已触发：消费后续事件，避免松手时触发子组件点击（打开图片/视频等）。
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                event.changes.forEach { it.consume() }
+                                if (event.changes.none { it.pressed }) break
+                            }
                         }
                     }
                 }
