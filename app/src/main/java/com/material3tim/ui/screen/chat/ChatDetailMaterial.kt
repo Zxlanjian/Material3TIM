@@ -161,6 +161,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collect
@@ -299,6 +300,7 @@ internal fun ChatDetailMaterial(
     atMembers: List<ChatMember> = emptyList(),
     atMembersLoading: Boolean = false,
     atMembersFailed: Boolean = false,
+    selfMemberName: String? = null,
     onAtMembersRequested: () -> Unit = {},
     atSheetVisible: Boolean = false,
     onAtConfirm: (List<AtTarget>) -> Unit = {},
@@ -372,11 +374,23 @@ internal fun ChatDetailMaterial(
         isChatPageTop = isChatPageTop,
         followSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>(),
     )
-    // 群聊里自己消息上方也要显示昵称：优先群成员列表里的「我」的群名片。
-    val selfGroupName = remember(atMembers) {
-        val name = atMembers.firstOrNull { it.isMe }?.name
-        name?.takeIf { !isPlaceholderDisplayName(it) }
+    // 群聊里自己消息上方也要显示昵称：优先群成员列表里的「我」的群名片（@ 面板未打开时用成员缓存）。
+    val selfGroupName = remember(atMembers, selfMemberName) {
+        val fromAt = atMembers.firstOrNull { it.isMe }?.name?.trim()
+            ?.takeIf { it.isNotEmpty() && !isPlaceholderDisplayName(it) }
+        val fromMember = selfMemberName?.trim()
+            ?.takeIf { it.isNotEmpty() && !isPlaceholderDisplayName(it) }
+        val resolved = fromAt ?: fromMember
+        android.util.Log.i(
+            "Material3Tim",
+            "name: selfGroupName chat=${chat.id} atMembers=${atMembers.size} " +
+                "source=${if (fromAt != null) "atMembers" else if (fromMember != null) "selfMember" else "none"} " +
+                "value=${resolved.orEmpty()}",
+        )
+        resolved
     }
+    // 账号昵称（LiveProfile 异步加载完成后触发重组，避免自己消息名称一直停留在「我」）。
+    val selfNickname = LiveProfile.flow.collectAsState().value?.name
     val hasEmojiSource = remember { AppDataSources.emojiSource != null }
     // 右下角浮动按钮（@我 / 回到最底部）：输入栏 + 面板整体高度（用于让按钮贴输入栏上方）。
     // 右下角浮动按钮层：底部距离 = 输入栏高度 + margin（与右侧 margin 相同）。
@@ -976,6 +990,7 @@ internal fun ChatDetailMaterial(
                                         onAvatarClick = onAvatarClick,
                                         isGroupChat = chat.isGroup,
                                         selfGroupName = selfGroupName,
+                                        selfNickname = selfNickname,
                                         onArkGroupNoticeClick = onArkGroupNoticeClick,
                                         locateHighlightId = locateHighlightId,
                                         locateHighlightToken = locateHighlightToken,
@@ -1304,6 +1319,7 @@ internal fun ChatMessageItemMaterial(
     onAvatarClick: (ChatMessage) -> Unit = {},
     isGroupChat: Boolean = false,
     selfGroupName: String? = null,
+    selfNickname: String? = null,
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
     senderRole: GroupMemberRole? = null,
     locateHighlightId: String? = null,
@@ -1354,6 +1370,7 @@ internal fun ChatMessageItemMaterial(
                 onAvatarClick = onAvatarClick,
                 isGroupChat = isGroupChat,
                 selfGroupName = selfGroupName,
+                selfNickname = selfNickname,
                 senderRole = senderRole,
                 onArkGroupNoticeClick = onArkGroupNoticeClick,
                 locateHighlightId = locateHighlightId,
@@ -1382,6 +1399,7 @@ private fun MessageRowMaterial(
     onAvatarClick: (ChatMessage) -> Unit = {},
     isGroupChat: Boolean = false,
     selfGroupName: String? = null,
+    selfNickname: String? = null,
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
     senderRole: GroupMemberRole? = null,
     locateHighlightId: String? = null,
@@ -1441,15 +1459,26 @@ private fun MessageRowMaterial(
             val showSenderLabel = group.isGroupStart && if (isMe) isGroupChat else message.showSenderName
             if (showSenderLabel) {
                 val senderText = if (isMe) {
-                    // bridge 对自己消息的 senderName 通常是「我」：优先真实群名片，其次 LiveProfile 昵称，最后「我」。
-                    // 每级过滤占位名（纯数字 \/ uin \/ uid \/ 「我」），避免显示成 QQ 号。
-                    sequenceOf(
-                        message.senderName,
-                        selfGroupName,
-                        LiveProfile.peek()?.name,
-                    ).mapNotNull { raw ->
-                        raw?.trim()?.takeIf { it.isNotEmpty() && !isPlaceholderDisplayName(it) }
-                    }.firstOrNull() ?: stringResource(R.string.chat_sender_me)
+                    // bridge 对自己消息的 senderName 通常是「我」：群聊优先群名片，其次账号昵称，最后「我」。
+                    // 每级过滤占位名（纯数字 / uin / uid / 「我」），避免显示成 QQ 号。
+                    val fallback = stringResource(R.string.chat_sender_me)
+                    val picked = listOf(
+                        "selfGroupName" to selfGroupName,
+                        "profile" to selfNickname,
+                        "senderName" to message.senderName,
+                    ).firstOrNull { (_, raw) ->
+                        val value = raw?.trim().orEmpty()
+                        value.isNotEmpty() && !isPlaceholderDisplayName(value)
+                    }
+                    remember(message.id, selfGroupName, selfNickname, message.senderName) {
+                        android.util.Log.i(
+                            "Material3Tim",
+                            "name: self sender msg=${message.id} selfGroupName=$selfGroupName " +
+                                "profile=$selfNickname senderName=${message.senderName} " +
+                                "-> ${picked?.first}:${picked?.second?.trim().orEmpty()}",
+                        )
+                    }
+                    picked?.second?.trim() ?: fallback
                 } else {
                     message.senderName
                 }

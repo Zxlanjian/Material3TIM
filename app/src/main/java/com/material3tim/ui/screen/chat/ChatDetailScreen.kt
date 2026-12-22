@@ -1732,6 +1732,8 @@ private fun ChatDetailContent(
     var atMembersLoading by remember(chat.id) { mutableStateOf(false) }
     var atMembersFailed by remember(chat.id) { mutableStateOf(false) }
     var canRecallOthers by remember(chat.id) { mutableStateOf(false) }
+    // 自己在该群的成员信息（群名片优先）：从成员缓存读取，供群聊自己消息名称显示，不依赖 @ 面板是否打开。
+    var selfMember by remember(chat.id) { mutableStateOf<ChatMember?>(null) }
     // 群成员角色：消息发送者昵称前的「群主 / 管理员」徽标（进入群聊时加载一次，成员事件时刷新）。
     var memberRoles by remember(chat.id) {
         mutableStateOf<Map<String, GroupMemberRole>>(emptyMap())
@@ -1771,6 +1773,17 @@ private fun ChatDetailContent(
                 AppDataSources.chatSource?.loadGroupMemberRoles(chat.id)
             }.getOrNull()
         }.orEmpty()
+        // 同一份成员缓存里取自己在群里的群名片/群昵称（@ 面板按需加载时可能一直为空）。
+        selfMember = withContext(Dispatchers.IO) {
+            runCatching {
+                AppDataSources.chatSource?.loadSelfGroupMember(chat.id)
+            }.getOrNull()
+        }
+        android.util.Log.i(
+            "Material3Tim",
+            "name: selfMember chat=${chat.id} found=${selfMember != null} " +
+                "value=${selfMember?.name.orEmpty()} uid=${selfMember?.uid.orEmpty()}",
+        )
     }
     // 群成员缓存刷新（LiveEvents MEMBERS）时同步 @ 面板成员。
     LaunchedEffect(chat.id) {
@@ -1786,6 +1799,7 @@ private fun ChatDetailContent(
                     atMembers = refreshed
                     atMembersFailed = false
                     memberRoles = refreshed.toGroupRoleMap()
+                    selfMember = refreshed.firstOrNull { it.isMe } ?: selfMember
                 }
             }
         }
@@ -2479,6 +2493,7 @@ private fun ChatDetailContent(
             atMembers = atMembers,
             atMembersLoading = atMembersLoading,
             atMembersFailed = atMembersFailed,
+            selfMemberName = selfMember?.name,
             onAtMembersRequested = onRequestAtMembers,
             atSheetVisible = composer.atPickerOpen,
             onAtConfirm = { targets -> composer.selectAts(targets) },
@@ -2547,6 +2562,7 @@ private fun ChatDetailContent(
             atMembers = atMembers,
             atMembersLoading = atMembersLoading,
             atMembersFailed = atMembersFailed,
+            selfMemberName = selfMember?.name,
             onAtMembersRequested = onRequestAtMembers,
             atSheetVisible = composer.atPickerOpen,
             onAtConfirm = { targets -> composer.selectAts(targets) },
