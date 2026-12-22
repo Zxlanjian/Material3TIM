@@ -2113,7 +2113,7 @@ private fun TextBubbleMaterial(
             } else {
                 Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
                     SelectionContainer(
-                        selectionState = selectionState,
+                        state = selectionState,
                         modifier = Modifier.onGloballyPositioned {
                             onSelectableTextBounds(0, it.boundsInRoot())
                         },
@@ -2238,7 +2238,7 @@ private fun InlinePartsBubbleMaterial(
         ) {
             Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
                 SelectionContainer(
-                    selectionState = selectionState,
+                    state = selectionState,
                     modifier = Modifier.onGloballyPositioned {
                         onSelectableTextBounds(0, it.boundsInRoot())
                     },
@@ -2340,7 +2340,7 @@ private fun MultiPartBubbleMaterial(
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.ui.platform.LocalUriHandler provides uriHandler,
         ) {
-            SelectionContainer(selectionState = selectionState) {
+            SelectionContainer(state = selectionState) {
             Column(
                 modifier = Modifier.padding(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),

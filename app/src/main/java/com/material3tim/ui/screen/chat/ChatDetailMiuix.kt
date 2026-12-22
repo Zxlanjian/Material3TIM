@@ -2081,7 +2081,7 @@ private fun TextBubbleMiuix(
                 }
             } else {
                 SelectionContainer(
-                    selectionState = selectionState,
+                    state = selectionState,
                     modifier = Modifier.onGloballyPositioned {
                         onSelectableTextBounds(0, it.boundsInRoot())
                     },
@@ -2203,7 +2203,7 @@ private fun InlinePartsBubbleMiuix(
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         SelectionContainer(
-            selectionState = selectionState,
+            state = selectionState,
             modifier = Modifier.onGloballyPositioned {
                 onSelectableTextBounds(0, it.boundsInRoot())
             },
@@ -2299,7 +2299,7 @@ private fun MultiPartBubbleMiuix(
     androidx.compose.runtime.CompositionLocalProvider(
         androidx.compose.ui.platform.LocalUriHandler provides uriHandler,
     ) {
-        SelectionContainer(selectionState = selectionState) {
+        SelectionContainer(state = selectionState) {
         Column(
             modifier = modifier
                 .clip(chatMiuixBubbleShapeFor())
