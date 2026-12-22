@@ -84,7 +84,8 @@ internal fun chatPreviewTagLabel(tag: ChatPreviewTag): String = stringResource(
 @Composable
 internal fun chatSummaryAnnotated(chat: ChatItem, tagColor: Color): AnnotatedString {
     val summary = chatSummary(chat)
-    val tag = chat.previewTag
+    // 用 displayPreviewTag 统一兜底：@我/特别关心即使没有 previewTag（例如示例数据只设了标记）也能显示。
+    val tag = chat.displayPreviewTag
     val hasParts = chat.previewParts.isNotEmpty() && chat.draft == null
     if (tag == null && !hasParts) return AnnotatedString(summary)
     return buildAnnotatedString {

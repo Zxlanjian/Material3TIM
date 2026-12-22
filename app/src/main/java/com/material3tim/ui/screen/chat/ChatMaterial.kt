@@ -97,6 +97,7 @@ import com.material3tim.data.source.AppDataSources
 import com.material3tim.ui.component.ChannelEntryAvatar
 import com.material3tim.ui.component.ChatAvatar
 import com.material3tim.ui.component.DataLineAvatar
+import com.material3tim.ui.component.statustag.StatusTag
 import com.material3tim.ui.screen.search.GlobalSearchResultsMaterial
 import com.material3tim.ui.screen.search.GlobalSearchUiState
 import com.material3tim.ui.component.ScrollToTopOnChange
@@ -617,6 +618,15 @@ internal fun ChatListRowMaterial(
                             modifier = Modifier.size(15.dp),
                         )
                     }
+                    // 特别关心：摘要标签被 @我 等抢占时在名称旁补红色标记。
+                    if (chat.showSpecialCareTitleBadge) {
+                        Spacer(Modifier.width(4.dp))
+                        StatusTag(
+                            label = stringResource(R.string.chat_list_special_care_tag),
+                            backgroundColor = colorScheme.error,
+                            contentColor = colorScheme.onError,
+                        )
+                    }
                 }
             },
             supportingContent = {
@@ -653,15 +663,18 @@ internal fun ChatListRowMaterial(
                         if (chat.unreadCount > 0) {
                             val mutedUnread = chat.isMuted
                             val blueMutedBadge = mutedUnread && listCustom.mutedBadgeMiuixBlue
+                            val urgent = chat.urgentUnread
                             Badge(
-                                // 免打扰未读：开启自定义时改用 MIUIX 蓝（#3482FF）；
+                                // @我/特别关心未读用红色；免打扰未读开启自定义时改用 MIUIX 蓝（#3482FF）；
                                 // 否则沿用配色方案里的 secondaryContainer，与正常未读（primary）区分。
                                 containerColor = when {
+                                    urgent -> colorScheme.error
                                     blueMutedBadge -> androidx.compose.ui.graphics.Color(0xFF3482FF)
                                     mutedUnread -> colorScheme.secondaryContainer
                                     else -> colorScheme.primary
                                 },
                                 contentColor = when {
+                                    urgent -> colorScheme.onError
                                     blueMutedBadge -> androidx.compose.ui.graphics.Color.White
                                     mutedUnread -> colorScheme.onSecondaryContainer
                                     else -> colorScheme.onPrimary

@@ -70,6 +70,13 @@ data class ChatItem(
     /** 摘要前的提醒标签（@我 / 有新文件 / 群公告等，仅未读时由数据层给出） */
     val previewTag: ChatPreviewTag? = null,
     /**
+     * 该会话存在 @ 我（TIM RecentContactInfo.atType & 4，或完整 recent 对象同源字段）。
+     * 与 [previewTag] 分开保存：即使被其它事件标签抢占或 unreadCount=0，也要显示红色 @ 标记并把未读气泡染红。
+     */
+    val hasAtMe: Boolean = false,
+    /** 特别关心会话（TIM RecentContactInfo.specialCareFlag != 0）。 */
+    val isSpecialCare: Boolean = false,
+    /**
      * 「我的手机 / 我的电脑 / 我的平板」这类 DataLine 设备会话：0=普通会话，
      * 1=手机，2=电脑，3=平板；UI 据此显示设备图标/名称，而不是「QQ用户(0)」。
      */
@@ -88,6 +95,34 @@ data class ChatItem(
     /** 排序权重：置顶优先，其次按未读、时间（示例数据里时间顺序即列表顺序） */
     val sortKey: Int
         get() = if (isPinned) 0 else 1
+
+    /** 是否显示红色 [有人@我] 标记：@ 位即使 unread=0 也按 TIM 标记显示。 */
+    val showAtMeTag: Boolean
+        get() = hasAtMe || previewTag == ChatPreviewTag.AtMe
+
+    /** 是否显示特别关心标记（未读时显示，已读/清除未读后随 LiveChats 刷新消失）。 */
+    val showSpecialCareTag: Boolean
+        get() = unreadCount > 0 && (isSpecialCare || previewTag == ChatPreviewTag.SpecialCare)
+
+    /** 摘要实际展示的提醒标签：@我 优先于特别关心，回复提醒保持最高优先级（避免把回复误显示成 @）。 */
+    val displayPreviewTag: ChatPreviewTag?
+        get() = when {
+            previewTag == ChatPreviewTag.ReplyMe -> ChatPreviewTag.ReplyMe
+            showAtMeTag -> ChatPreviewTag.AtMe
+            previewTag != null -> previewTag
+            showSpecialCareTag -> ChatPreviewTag.SpecialCare
+            else -> null
+        }
+
+    /** 摘要已显示 [特别关心] 时不再在名称旁重复显示；被 @我 等标签抢占时在名称旁补红色「特别关心」标记。 */
+    val showSpecialCareTitleBadge: Boolean
+        get() = showSpecialCareTag && displayPreviewTag != ChatPreviewTag.SpecialCare
+
+    /** 未读数量气泡是否使用红色（@我 / 特别关心）。 */
+    val urgentUnread: Boolean
+        get() = unreadCount > 0 &&
+            (hasAtMe || isSpecialCare ||
+                previewTag == ChatPreviewTag.AtMe || previewTag == ChatPreviewTag.SpecialCare)
 }
 
 /** 联系人列表项。 */
