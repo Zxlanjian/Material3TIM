@@ -56,6 +56,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
@@ -77,6 +79,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.material3tim.data.source.AppDataSources
 import top.yukonga.miuix.kmp.basic.TextField
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -89,8 +92,11 @@ import com.material3tim.ui.component.ChatAvatar
 import com.material3tim.ui.component.SearchStatus
 import com.material3tim.ui.component.miuix.SearchBarFake
 import com.material3tim.ui.component.miuix.SearchPager
+import com.material3tim.ui.screen.contacts.ContactsIndexBar
+import com.material3tim.ui.screen.contacts.IndexBarReservedEnd
 import com.material3tim.ui.theme.LocalEnableBlur
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
@@ -98,6 +104,7 @@ import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.Contacts
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -109,6 +116,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /**
  * 群成员列表页（Miuix）：顶部搜索栏（与消息页展开态一致）+ 首字母分组 Card 列表。
@@ -229,11 +238,55 @@ internal fun ChatMembersMiuix(
     }
     val query = searchStatus.searchText
     val filtered = remember(members, query) { filterMembers(members, query) }
-    val groups = groupMembersByLetter(filtered)
+    val groups = remember(filtered) { groupMembersByLetter(filtered) }
     // 群主 & 管理（群主最顶、管理员其后）；下方字母分组仍会包含这些人（重复出现）。
     val privilegedMembers = remember(members) {
         members.filter { it.isOwner } + members.filter { it.isAdmin && !it.isOwner }
     }
+    val listState = rememberLazyListState()
+    // 列表槽位与 LazyColumn 实际 item 顺序一一对应，用于索引条定位与当前字母高亮。
+    val indexSlots = remember(groups, privilegedMembers) {
+        buildList {
+            if (privilegedMembers.isNotEmpty()) {
+                add("privileged_title")
+                repeat(privilegedMembers.size) { i -> add("privileged_$i") }
+            }
+            add("member_count")
+            groups.forEach { (letter, groupMembers) ->
+                add("letter_$letter")
+                repeat(groupMembers.size) { i -> add("member_${letter}_$i") }
+            }
+        }
+    }
+    val letterSlots = remember(indexSlots) {
+        indexSlots.mapIndexedNotNull { index, key ->
+            when {
+                key == "privileged_title" -> index to null
+                key.startsWith("letter_") -> index to key.removePrefix("letter_").first()
+                else -> null
+            }
+        }
+    }
+    val activeEntry by remember(listState, letterSlots) {
+        derivedStateOf {
+            val first = listState.firstVisibleItemIndex
+            letterSlots.lastOrNull { it.first <= first }?.second
+        }
+    }
+    // 索引条拖动会高频回调：取消上一个滚动协程，拖动即时定位、点击平滑滚动，避免动画叠加。
+    val indexScrollJob = remember { mutableStateOf<Job?>(null) }
+    val onSelectIndex: (Char?, Boolean) -> Unit = { entry, animate ->
+        val target = if (entry == null) {
+            indexSlots.indexOf("privileged_title").takeIf { it >= 0 } ?: 0
+        } else {
+            indexSlots.indexOf("letter_$entry").takeIf { it >= 0 } ?: 0
+        }
+        indexScrollJob.value?.cancel()
+        indexScrollJob.value = scope.launch {
+            if (animate) listState.animateScrollToItem(target) else listState.scrollToItem(target)
+        }
+    }
+    val indexLetters = remember(groups) { groups.map { it.first } }
     val enableBlur = LocalEnableBlur.current
     val density = LocalDensity.current
     val scrollBehavior = MiuixScrollBehavior()
@@ -408,6 +461,7 @@ internal fun ChatMembersMiuix(
                 }
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxSize()
                         .scrollEndHaptic()
@@ -415,7 +469,7 @@ internal fun ChatMembersMiuix(
                         .nestedScroll(scrollBehavior.nestedScrollConnection),
                     contentPadding = PaddingValues(
                         start = innerPadding.calculateStartPadding(layoutDirection) + 12.dp,
-                        end = innerPadding.calculateEndPadding(layoutDirection) + 12.dp,
+                        end = innerPadding.calculateEndPadding(layoutDirection) + 12.dp + IndexBarReservedEnd,
                         top = innerPadding.calculateTopPadding() + 6.dp,
                         bottom = navigationBarPadding + 24.dp,
                     ),
@@ -481,6 +535,31 @@ internal fun ChatMembersMiuix(
                         }
                     }
                 }
+            }
+            if (searchStatus.isCollapsed() && groups.isNotEmpty()) {
+                ContactsIndexBar(
+                    letters = indexLetters,
+                    active = { activeEntry },
+                    activeColor = colorScheme.primary,
+                    inactiveColor = colorScheme.onSurfaceVariantSummary,
+                    textStyle = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 2.dp),
+                    topIcon = { color, iconSize ->
+                        Icon(
+                            imageVector = MiuixIcons.Symbol.Contacts.toImageVector(),
+                            contentDescription = null,
+                            tint = color,
+                            modifier = Modifier.size(iconSize),
+                        )
+                    },
+                    onSelect = onSelectIndex,
+                    bubbleContainerColor = colorScheme.primaryContainer,
+                    bubbleContentColor = colorScheme.onPrimaryContainer,
+                    bubbleShape = RoundedCornerShape(18.dp),
+                    bubbleElevation = 2.dp,
+                )
             }
         }
     }

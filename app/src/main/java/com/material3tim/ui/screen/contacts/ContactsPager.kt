@@ -165,7 +165,15 @@ internal fun groupContacts(contacts: List<ContactItem>): List<Pair<Char, List<Co
 internal fun contactLetter(contact: ContactItem): Char {
     val given = contact.letter
     if (given in 'A'..'Z') return given
-    val first = contact.name.trim().firstOrNull() ?: return '#'
+    return nameLetter(contact.name)
+}
+
+/**
+ * 名称首字母：英文字母直接取大写，中文按 GBK 拼音区段表取首字母，其它归 #。
+ * 联系人页与群成员页共用，保证两处索引条分组一致。
+ */
+internal fun nameLetter(name: String): Char {
+    val first = name.trim().firstOrNull() ?: return '#'
     if (first in 'A'..'Z') return first
     if (first in 'a'..'z') return first.uppercaseChar()
     val code = gbkCode(first) ?: return '#'

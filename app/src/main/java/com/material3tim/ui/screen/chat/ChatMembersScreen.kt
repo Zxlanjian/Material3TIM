@@ -32,6 +32,7 @@ import com.material3tim.ui.LocalUiMode
 import com.material3tim.ui.UiMode
 import com.material3tim.ui.navigation3.LocalNavigator
 import com.material3tim.ui.navigation3.Route
+import com.material3tim.ui.screen.contacts.nameLetter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -178,14 +179,7 @@ internal fun groupMembersByLetter(members: List<ChatMember>): List<Pair<Char, Li
         .map { letter -> letter to grouped.getValue(letter).sortedBy { it.name.lowercase() } }
 }
 
-internal fun memberLetter(name: String): Char {
-    val first = name.trim().firstOrNull() ?: return '#'
-    return when (first) {
-        in 'A'..'Z' -> first
-        in 'a'..'z' -> first.uppercaseChar()
-        else -> '#'
-    }
-}
+internal fun memberLetter(name: String): Char = nameLetter(name)
 
 /** 当前账号在该群的角色（群主/管理员）。 */
 internal data class GroupMemberRole(
