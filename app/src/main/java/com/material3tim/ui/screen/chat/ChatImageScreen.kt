@@ -32,11 +32,13 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -421,9 +423,10 @@ fun ChatImageScreen(
                         onClick = entry.onClick,
                     )
                 },
-                // 黑底图片查看器：不让菜单采样纯黑 backdrop（玻璃边缘在纯黑底上发灰），
-                // 改走不透明容器色回退，与 ChatCardActionMenu 的常规菜单观感一致。
-                backdrop = null,
+                // 跟随「顶栏/底栏模糊」开关（LocalEnableBlur）：开启且设备支持时采样图片内容层，
+                // 菜单表面走玻璃模糊；关闭时 backdrop 为 null，自动回退不透明容器色。
+                // 页面阴影已关闭（shadow = null），不会再出现纯黑底上的灰边错位。
+                backdrop = backdrop,
                 onDismiss = { menuVisible = false },
             )
         }
