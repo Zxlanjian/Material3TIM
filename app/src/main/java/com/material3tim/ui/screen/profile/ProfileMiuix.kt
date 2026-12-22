@@ -100,14 +100,9 @@ fun ProfileMiuix(
             contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout)
                 .only(WindowInsetsSides.Horizontal),
         ) { innerPadding ->
-            LazyColumn(
-                state = listState,
+            Box(
                 modifier = Modifier
-                    .fillMaxHeight()
-                    .scrollEndHaptic()
-                    .overScrollVertical()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection)
-                    // 采样层要早于 inset/padding：记录不透明底 + 列表内容（不含玻璃顶栏自身）。
+                    .fillMaxSize()
                     .then(
                         if (backdrop != null) {
                             Modifier
@@ -117,102 +112,111 @@ fun ProfileMiuix(
                             Modifier
                         },
                     ),
-                contentPadding = rememberMiuixScaffoldContentPadding(innerPadding),
-                overscrollEffect = null,
             ) {
-                item(key = "header") {
-                    ProfileHeaderMiuix(
-                        profile = profile,
-                        onEditClick = { navigator.push(Route.EditProfile) },
-                        modifier = Modifier
-                            .padding(horizontal = 12.dp)
-                            .padding(top = 12.dp),
-                    )
-                }
-                // HyperOS4 分组卡片：快捷入口合并为 squircle 分段卡片。
-                groupedCardItems(
-                    keyPrefix = "profileQuick",
-                    outerTopPadding = 6.dp,
-                    outerBottomPadding = 6.dp,
-                    items = listOf(
-                        CardItem("favorites") {
-                            ProfileEntryMiuix(
-                                icon = Icons.Filled.Star,
-                                title = stringResource(R.string.profile_favorites),
-                                onClick = { navigator.push(Route.Favorites) },
-                            )
-                        },
-                        CardItem("files") {
-                            ProfileEntryMiuix(
-                                icon = Icons.Filled.Folder,
-                                title = stringResource(R.string.profile_files),
-                                onClick = { navigator.push(Route.Files) },
-                            )
-                        },
-                        CardItem("wallet") {
-                            ProfileEntryMiuix(
-                                icon = Icons.Filled.AccountBalanceWallet,
-                                title = stringResource(R.string.profile_wallet),
-                                onClick = { navigator.push(Route.Wallet) },
-                            )
-                        },
-                        CardItem("services") {
-                            ProfileEntryMiuix(
-                                icon = Icons.Filled.Apps,
-                                title = stringResource(R.string.profile_services),
-                                onClick = { navigator.push(Route.Services) },
-                            )
-                        },
-                    ),
-                )
-                groupedCardItems(
-                    keyPrefix = "profileSettings",
-                    outerTopPadding = 0.dp,
-                    outerBottomPadding = 6.dp,
-                    items = listOf(
-                        CardItem("settings") {
-                            ProfileEntryMiuix(
-                                icon = Icons.Filled.Settings,
-                                title = stringResource(R.string.profile_settings),
-                                summary = stringResource(R.string.profile_settings_summary),
-                                onClick = { navigator.push(Route.Settings) },
-                            )
-                        },
-                        CardItem("support_development") {
-                            ProfileEntryMiuix(
-                                icon = Icons.Filled.VolunteerActivism,
-                                title = stringResource(R.string.profile_support_development),
-                                summary = stringResource(R.string.profile_support_development_summary),
-                                onClick = { navigator.push(Route.SupportDevelopment) },
-                            )
-                        },
-                        CardItem("about") {
-                            ProfileEntryMiuix(
-                                icon = Icons.Filled.Info,
-                                title = stringResource(R.string.profile_about),
-                                summary = stringResource(R.string.profile_about_summary),
-                                onClick = { navigator.push(Route.About) },
-                            )
-                        },
-                        CardItem("native_ui") {
-                            // 隐藏 Compose 覆盖层，切到 TIM 原生界面。
-                            ProfileEntryMiuix(
-                                icon = Icons.Filled.ExitToApp,
-                                title = stringResource(R.string.profile_native_ui),
-                                summary = stringResource(R.string.profile_native_ui_summary),
-                                onClick = { enterNativeTimUi(context) },
-                            )
-                        },
-                    ),
-                )
-                item(key = "bottom_padding") {
-                    Spacer(
-                        Modifier.height(
-                            bottomInnerPadding +
-                                    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
-                                    8.dp
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .scrollEndHaptic()
+                        .overScrollVertical()
+                        .nestedScroll(scrollBehavior.nestedScrollConnection),
+                    contentPadding = rememberMiuixScaffoldContentPadding(innerPadding),
+                    overscrollEffect = null,
+                ) {
+                    item(key = "header") {
+                        ProfileHeaderMiuix(
+                            profile = profile,
+                            onEditClick = { navigator.push(Route.EditProfile) },
+                            modifier = Modifier
+                                .padding(horizontal = 12.dp)
+                                .padding(top = 12.dp),
                         )
+                    }
+                    // HyperOS4 分组卡片：快捷入口合并为 squircle 分段卡片。
+                    groupedCardItems(
+                        keyPrefix = "profileQuick",
+                        outerTopPadding = 6.dp,
+                        outerBottomPadding = 6.dp,
+                        items = listOf(
+                            CardItem("favorites") {
+                                ProfileEntryMiuix(
+                                    icon = Icons.Filled.Star,
+                                    title = stringResource(R.string.profile_favorites),
+                                    onClick = { navigator.push(Route.Favorites) },
+                                )
+                            },
+                            CardItem("files") {
+                                ProfileEntryMiuix(
+                                    icon = Icons.Filled.Folder,
+                                    title = stringResource(R.string.profile_files),
+                                    onClick = { navigator.push(Route.Files) },
+                                )
+                            },
+                            CardItem("wallet") {
+                                ProfileEntryMiuix(
+                                    icon = Icons.Filled.AccountBalanceWallet,
+                                    title = stringResource(R.string.profile_wallet),
+                                    onClick = { navigator.push(Route.Wallet) },
+                                )
+                            },
+                            CardItem("services") {
+                                ProfileEntryMiuix(
+                                    icon = Icons.Filled.Apps,
+                                    title = stringResource(R.string.profile_services),
+                                    onClick = { navigator.push(Route.Services) },
+                                )
+                            },
+                        ),
                     )
+                    groupedCardItems(
+                        keyPrefix = "profileSettings",
+                        outerTopPadding = 0.dp,
+                        outerBottomPadding = 6.dp,
+                        items = listOf(
+                            CardItem("settings") {
+                                ProfileEntryMiuix(
+                                    icon = Icons.Filled.Settings,
+                                    title = stringResource(R.string.profile_settings),
+                                    summary = stringResource(R.string.profile_settings_summary),
+                                    onClick = { navigator.push(Route.Settings) },
+                                )
+                            },
+                            CardItem("support_development") {
+                                ProfileEntryMiuix(
+                                    icon = Icons.Filled.VolunteerActivism,
+                                    title = stringResource(R.string.profile_support_development),
+                                    summary = stringResource(R.string.profile_support_development_summary),
+                                    onClick = { navigator.push(Route.SupportDevelopment) },
+                                )
+                            },
+                            CardItem("about") {
+                                ProfileEntryMiuix(
+                                    icon = Icons.Filled.Info,
+                                    title = stringResource(R.string.profile_about),
+                                    summary = stringResource(R.string.profile_about_summary),
+                                    onClick = { navigator.push(Route.About) },
+                                )
+                            },
+                            CardItem("native_ui") {
+                                // 隐藏 Compose 覆盖层，切到 TIM 原生界面。
+                                ProfileEntryMiuix(
+                                    icon = Icons.Filled.ExitToApp,
+                                    title = stringResource(R.string.profile_native_ui),
+                                    summary = stringResource(R.string.profile_native_ui_summary),
+                                    onClick = { enterNativeTimUi(context) },
+                                )
+                            },
+                        ),
+                    )
+                    item(key = "bottom_padding") {
+                        Spacer(
+                            Modifier.height(
+                                bottomInnerPadding +
+                                        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
+                                        8.dp
+                            )
+                        )
+                    }
                 }
             }
         }

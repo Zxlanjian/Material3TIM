@@ -128,358 +128,362 @@ fun CustomFeaturesMiuix(custom: ChatCustomizationState) {
             contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout)
                 .only(WindowInsetsSides.Horizontal),
         ) { innerPadding ->
-            LazyColumn(
-                state = listState,
+            Box(
                 modifier = Modifier
-                    .fillMaxHeight()
-                    .scrollEndHaptic()
-                    .overScrollVertical()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection)
+                    .fillMaxSize()
                     .then(
-                        if (isOs4 && backdrop != null) {
+                        if (backdrop != null) {
                             Modifier
                                 .layerBackdrop(backdrop)
                                 .background(colorScheme.surface)
                         } else {
-                            Modifier.background(colorScheme.surface)
-                        }
-                    )
-                    .padding(horizontal = 12.dp),
-                contentPadding = rememberMiuixScaffoldContentPadding(innerPadding),
-                overscrollEffect = null,
+                            Modifier
+                        },
+                    ),
             ) {
-                item(key = "cf_title_appearance") {
-                    MiuixSectionTitle(stringResource(R.string.custom_section_appearance))
-                }
-                customCardItems(
-                    keyPrefix = "cfAppearance",
-                    os4 = isOs4,
-                    items = listOf(
-                        CardItem("glassMenuScroll") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_glass_menu_scroll),
-                                summary = stringResource(R.string.custom_glass_menu_scroll_summary),
-                                checked = custom.glassMenuScrollReveal,
-                                onCheckedChange = ChatCustomizationStore::setGlassMenuScrollReveal,
-                            )
-                        },
-                        CardItem("homeSearchFollow") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_home_search_follow),
-                                summary = stringResource(R.string.custom_home_search_follow_summary),
-                                checked = custom.homeSearchFollowList,
-                                onCheckedChange = ChatCustomizationStore::setHomeSearchFollowList,
-                            )
-                        },
-                        CardItem("mutedBadgeBlue") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_muted_badge_blue),
-                                summary = stringResource(R.string.custom_muted_badge_blue_summary),
-                                checked = custom.mutedBadgeMiuixBlue,
-                                onCheckedChange = ChatCustomizationStore::setMutedBadgeMiuixBlue,
-                            )
-                        },
-                        CardItem("mutedTextTone") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_muted_text_tone),
-                                summary = stringResource(R.string.custom_muted_text_tone_summary),
-                                checked = custom.mutedConversationTextTone,
-                                onCheckedChange = ChatCustomizationStore::setMutedConversationTextTone,
-                            )
-                        },
-                    ),
-                )
-
-                item(key = "cf_title_chat") {
-                    MiuixSectionTitle(stringResource(R.string.custom_section_chat))
-                }
-                customCardItems(
-                    keyPrefix = "cfChat",
-                    os4 = isOs4,
-                    items = listOf(
-                        CardItem("showMessageTime") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_show_message_time),
-                                summary = stringResource(R.string.custom_show_message_time_summary),
-                                checked = custom.showMessageTime,
-                                onCheckedChange = ChatCustomizationStore::setShowMessageTime,
-                            )
-                        },
-                        CardItem("galleryPickerSystemDefault") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_gallery_picker_system),
-                                summary = stringResource(R.string.custom_gallery_picker_system_summary),
-                                checked = custom.galleryPickerSystemDefault,
-                                onCheckedChange = ChatCustomizationStore::setGalleryPickerSystemDefault,
-                            )
-                        },
-                        CardItem("hideVoice") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_hide_voice),
-                                summary = stringResource(R.string.custom_hide_voice_summary),
-                                checked = custom.hideVoiceButton,
-                                onCheckedChange = ChatCustomizationStore::setHideVoiceButton,
-                            )
-                        },
-                        CardItem("roleBadge") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_role_badge),
-                                summary = stringResource(R.string.custom_role_badge_summary),
-                                checked = custom.roleBadgeColored,
-                                onCheckedChange = ChatCustomizationStore::setRoleBadgeColored,
-                            )
-                        },
-                        CardItem("imageGallerySwipe") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_image_gallery_swipe),
-                                summary = stringResource(R.string.custom_image_gallery_swipe_summary),
-                                checked = custom.imageGallerySwipe,
-                                onCheckedChange = ChatCustomizationStore::setImageGallerySwipe,
-                            )
-                        },
-                        CardItem("pokeAvatar") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_poke_avatar),
-                                summary = stringResource(R.string.custom_poke_avatar_summary),
-                                checked = custom.pokeAvatarDoubleTap,
-                                onCheckedChange = ChatCustomizationStore::setPokeAvatarDoubleTap,
-                            )
-                        },
-                        CardItem("pokeGrayText") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_poke_gray_text),
-                                summary = stringResource(R.string.custom_poke_gray_text_summary),
-                                checked = custom.showPokeGrayText,
-                                onCheckedChange = ChatCustomizationStore::setShowPokeGrayText,
-                            )
-                        },
-                        CardItem("recallReedit") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_recall_reedit),
-                                summary = stringResource(R.string.custom_recall_reedit_summary),
-                                checked = custom.recallReedit,
-                                onCheckedChange = ChatCustomizationStore::setRecallReedit,
-                            )
-                        },
-                        CardItem("antiRecall") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_anti_recall),
-                                summary = stringResource(R.string.custom_anti_recall_summary),
-                                checked = custom.antiRecall,
-                                onCheckedChange = ChatCustomizationStore::setAntiRecall,
-                            )
-                        },
-                        CardItem("showOnlineInGroup") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_show_online_in_group),
-                                summary = stringResource(R.string.custom_show_online_in_group_summary),
-                                checked = custom.showOnlineInGroup,
-                                onCheckedChange = ChatCustomizationStore::setShowOnlineInGroup,
-                            )
-                        },
-                        CardItem("messageListPullIme") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_message_list_pull_ime),
-                                summary = stringResource(R.string.custom_message_list_pull_ime_summary),
-                                checked = custom.messageListPullIme,
-                                onCheckedChange = ChatCustomizationStore::setMessageListPullIme,
-                            )
-                        },
-                        CardItem("bubbleCorner") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_bubble_corner),
-                                summary = stringResource(R.string.custom_bubble_corner_summary),
-                                checked = custom.bubbleCornerEnabled,
-                                onCheckedChange = ChatCustomizationStore::setBubbleCornerEnabled,
-                            )
-                        },
-                        CardItem("bubbleCornerSlider") {
-                            MiuixSliderRow(
-                                kind = CustomSliderKind.BubbleCorner,
-                                custom = custom,
-                                onCommit = ChatCustomizationStore::setBubbleCornerDp,
-                                onEdit = { editingSlider = CustomSliderKind.BubbleCorner },
-                            )
-                        },
-                        CardItem("bubbleColorEnabled") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_bubble_colors),
-                                summary = stringResource(R.string.custom_bubble_colors_summary),
-                                checked = custom.bubbleColorEnabled,
-                                onCheckedChange = ChatCustomizationStore::setBubbleColorEnabled,
-                            )
-                        },
-                        CardItem("myBubbleColor") {
-                            ArrowPreference(
-                                title = stringResource(R.string.custom_my_bubble_color),
-                                summary = if (custom.myBubbleColor == 0) {
-                                    stringResource(R.string.custom_bubble_color_default)
-                                } else {
-                                    formatCustomHexColor(custom.myBubbleColor)
-                                },
-                                startAction = { ColorSwatchMiuix(custom.myBubbleColor) },
-                                onClick = { colorDialogTarget = 0 },
-                            )
-                        },
-                        CardItem("otherBubbleColor") {
-                            ArrowPreference(
-                                title = stringResource(R.string.custom_other_bubble_color),
-                                summary = if (custom.otherBubbleColor == 0) {
-                                    stringResource(R.string.custom_bubble_color_default)
-                                } else {
-                                    formatCustomHexColor(custom.otherBubbleColor)
-                                },
-                                startAction = { ColorSwatchMiuix(custom.otherBubbleColor) },
-                                onClick = { colorDialogTarget = 1 },
-                            )
-                        },
-                        CardItem("senderNameStyle") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_sender_name_style),
-                                summary = stringResource(R.string.custom_sender_name_style_summary),
-                                checked = custom.senderNameStyleEnabled,
-                                onCheckedChange = ChatCustomizationStore::setSenderNameStyleEnabled,
-                            )
-                        },
-                        CardItem("senderNameBold") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_bold),
-                                checked = custom.senderNameBold,
-                                onCheckedChange = ChatCustomizationStore::setSenderNameBold,
-                            )
-                        },
-                        CardItem("senderNameColor") {
-                            ArrowPreference(
-                                title = stringResource(R.string.custom_sender_name_color),
-                                summary = if (custom.senderNameColor == 0) {
-                                    stringResource(R.string.custom_bubble_color_default)
-                                } else {
-                                    formatCustomHexColor(custom.senderNameColor)
-                                },
-                                startAction = { ColorSwatchMiuix(custom.senderNameColor) },
-                                onClick = { colorDialogTarget = 2 },
-                            )
-                        },
-                        CardItem("senderNameScale") {
-                            MiuixSliderRow(
-                                kind = CustomSliderKind.SenderNameScale,
-                                custom = custom,
-                                onCommit = ChatCustomizationStore::setSenderNameScale,
-                                onEdit = { editingSlider = CustomSliderKind.SenderNameScale },
-                            )
-                        },
-                        CardItem("messageTextStyle") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_text_style),
-                                summary = stringResource(R.string.custom_text_style_summary),
-                                checked = custom.messageTextStyleEnabled,
-                                onCheckedChange = ChatCustomizationStore::setMessageTextStyleEnabled,
-                            )
-                        },
-                        CardItem("messageTextBold") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_bold),
-                                checked = custom.messageTextBold,
-                                onCheckedChange = ChatCustomizationStore::setMessageTextBold,
-                            )
-                        },
-                        CardItem("messageTextScale") {
-                            MiuixSliderRow(
-                                kind = CustomSliderKind.MessageTextScale,
-                                custom = custom,
-                                onCommit = ChatCustomizationStore::setMessageTextScale,
-                                onEdit = { editingSlider = CustomSliderKind.MessageTextScale },
-                            )
-                        },
-                        CardItem("forwardCardScale") {
-                            MiuixSliderRow(
-                                kind = CustomSliderKind.ForwardCardScale,
-                                custom = custom,
-                                onCommit = ChatCustomizationStore::setForwardCardScale,
-                                onEdit = { editingSlider = CustomSliderKind.ForwardCardScale },
-                            )
-                        },
-                        CardItem("emojiHeight") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_emoji_height),
-                                summary = stringResource(R.string.custom_emoji_height_summary),
-                                checked = custom.emojiHeightEnabled,
-                                onCheckedChange = ChatCustomizationStore::setEmojiHeightEnabled,
-                            )
-                        },
-                        CardItem("emojiHeightSlider") {
-                            MiuixSliderRow(
-                                kind = CustomSliderKind.EmojiHeight,
-                                custom = custom,
-                                onCommit = ChatCustomizationStore::setEmojiHeightDp,
-                                onEdit = { editingSlider = CustomSliderKind.EmojiHeight },
-                            )
-                        },
-                    ),
-                )
-
-                item(key = "cf_title_emoji") {
-                    MiuixSectionTitle(stringResource(R.string.custom_section_emoji_entries))
-                }
-                customCardItems(
-                    keyPrefix = "cfEmoji",
-                    os4 = isOs4,
-                    items = listOf(
-                        CardItem("emojiEntryEmoji") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_emoji_entry_emoji),
-                                checked = custom.emojiTabEmojiVisible,
-                                onCheckedChange = ChatCustomizationStore::setEmojiTabEmojiVisible,
-                            )
-                        },
-                        CardItem("emojiEntryStickers") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_emoji_entry_stickers),
-                                checked = custom.emojiTabStickersVisible,
-                                onCheckedChange = ChatCustomizationStore::setEmojiTabStickersVisible,
-                            )
-                        },
-                        CardItem("stickerFav") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_emoji_entry_favorites),
-                                checked = custom.stickerTabFavoritesVisible,
-                                onCheckedChange = ChatCustomizationStore::setStickerTabFavoritesVisible,
-                            )
-                        },
-                        CardItem("stickerAll") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_emoji_entry_all_packs),
-                                checked = custom.stickerTabAllPacksVisible,
-                                onCheckedChange = ChatCustomizationStore::setStickerTabAllPacksVisible,
-                            )
-                        },
-                    ),
-                )
-
-                item(key = "cf_title_menu") {
-                    MiuixSectionTitle(stringResource(R.string.custom_section_message_menu))
-                }
-                customCardItems(
-                    keyPrefix = "cfMenu",
-                    os4 = isOs4,
-                    items = listOf(
-                        CardItem("messageMenuCustom") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_message_menu_custom),
-                                summary = stringResource(R.string.custom_message_menu_custom_summary),
-                                checked = custom.messageMenuCustomEnabled,
-                                onCheckedChange = ChatCustomizationStore::setMessageMenuCustomEnabled,
-                            )
-                        },
-                    ) + menuActionCardsMiuix(custom),
-                )
-
-                item(key = "cf_bottom_padding") {
-                    Spacer(
-                        Modifier.height(
-                            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp
-                        )
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .scrollEndHaptic()
+                        .overScrollVertical()
+                        .nestedScroll(scrollBehavior.nestedScrollConnection),
+                    contentPadding = rememberMiuixScaffoldContentPadding(innerPadding, extraStart = 12.dp, extraEnd = 12.dp),
+                    overscrollEffect = null,
+                ) {
+                    item(key = "cf_title_appearance") {
+                        MiuixSectionTitle(stringResource(R.string.custom_section_appearance))
+                    }
+                    customCardItems(
+                        keyPrefix = "cfAppearance",
+                        os4 = isOs4,
+                        items = listOf(
+                            CardItem("glassMenuScroll") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_glass_menu_scroll),
+                                    summary = stringResource(R.string.custom_glass_menu_scroll_summary),
+                                    checked = custom.glassMenuScrollReveal,
+                                    onCheckedChange = ChatCustomizationStore::setGlassMenuScrollReveal,
+                                )
+                            },
+                            CardItem("homeSearchFollow") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_home_search_follow),
+                                    summary = stringResource(R.string.custom_home_search_follow_summary),
+                                    checked = custom.homeSearchFollowList,
+                                    onCheckedChange = ChatCustomizationStore::setHomeSearchFollowList,
+                                )
+                            },
+                            CardItem("mutedBadgeBlue") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_muted_badge_blue),
+                                    summary = stringResource(R.string.custom_muted_badge_blue_summary),
+                                    checked = custom.mutedBadgeMiuixBlue,
+                                    onCheckedChange = ChatCustomizationStore::setMutedBadgeMiuixBlue,
+                                )
+                            },
+                            CardItem("mutedTextTone") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_muted_text_tone),
+                                    summary = stringResource(R.string.custom_muted_text_tone_summary),
+                                    checked = custom.mutedConversationTextTone,
+                                    onCheckedChange = ChatCustomizationStore::setMutedConversationTextTone,
+                                )
+                            },
+                        ),
                     )
+
+                    item(key = "cf_title_chat") {
+                        MiuixSectionTitle(stringResource(R.string.custom_section_chat))
+                    }
+                    customCardItems(
+                        keyPrefix = "cfChat",
+                        os4 = isOs4,
+                        items = listOf(
+                            CardItem("showMessageTime") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_show_message_time),
+                                    summary = stringResource(R.string.custom_show_message_time_summary),
+                                    checked = custom.showMessageTime,
+                                    onCheckedChange = ChatCustomizationStore::setShowMessageTime,
+                                )
+                            },
+                            CardItem("galleryPickerSystemDefault") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_gallery_picker_system),
+                                    summary = stringResource(R.string.custom_gallery_picker_system_summary),
+                                    checked = custom.galleryPickerSystemDefault,
+                                    onCheckedChange = ChatCustomizationStore::setGalleryPickerSystemDefault,
+                                )
+                            },
+                            CardItem("hideVoice") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_hide_voice),
+                                    summary = stringResource(R.string.custom_hide_voice_summary),
+                                    checked = custom.hideVoiceButton,
+                                    onCheckedChange = ChatCustomizationStore::setHideVoiceButton,
+                                )
+                            },
+                            CardItem("roleBadge") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_role_badge),
+                                    summary = stringResource(R.string.custom_role_badge_summary),
+                                    checked = custom.roleBadgeColored,
+                                    onCheckedChange = ChatCustomizationStore::setRoleBadgeColored,
+                                )
+                            },
+                            CardItem("imageGallerySwipe") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_image_gallery_swipe),
+                                    summary = stringResource(R.string.custom_image_gallery_swipe_summary),
+                                    checked = custom.imageGallerySwipe,
+                                    onCheckedChange = ChatCustomizationStore::setImageGallerySwipe,
+                                )
+                            },
+                            CardItem("pokeAvatar") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_poke_avatar),
+                                    summary = stringResource(R.string.custom_poke_avatar_summary),
+                                    checked = custom.pokeAvatarDoubleTap,
+                                    onCheckedChange = ChatCustomizationStore::setPokeAvatarDoubleTap,
+                                )
+                            },
+                            CardItem("pokeGrayText") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_poke_gray_text),
+                                    summary = stringResource(R.string.custom_poke_gray_text_summary),
+                                    checked = custom.showPokeGrayText,
+                                    onCheckedChange = ChatCustomizationStore::setShowPokeGrayText,
+                                )
+                            },
+                            CardItem("recallReedit") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_recall_reedit),
+                                    summary = stringResource(R.string.custom_recall_reedit_summary),
+                                    checked = custom.recallReedit,
+                                    onCheckedChange = ChatCustomizationStore::setRecallReedit,
+                                )
+                            },
+                            CardItem("antiRecall") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_anti_recall),
+                                    summary = stringResource(R.string.custom_anti_recall_summary),
+                                    checked = custom.antiRecall,
+                                    onCheckedChange = ChatCustomizationStore::setAntiRecall,
+                                )
+                            },
+                            CardItem("showOnlineInGroup") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_show_online_in_group),
+                                    summary = stringResource(R.string.custom_show_online_in_group_summary),
+                                    checked = custom.showOnlineInGroup,
+                                    onCheckedChange = ChatCustomizationStore::setShowOnlineInGroup,
+                                )
+                            },
+                            CardItem("messageListPullIme") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_message_list_pull_ime),
+                                    summary = stringResource(R.string.custom_message_list_pull_ime_summary),
+                                    checked = custom.messageListPullIme,
+                                    onCheckedChange = ChatCustomizationStore::setMessageListPullIme,
+                                )
+                            },
+                            CardItem("bubbleCorner") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_bubble_corner),
+                                    summary = stringResource(R.string.custom_bubble_corner_summary),
+                                    checked = custom.bubbleCornerEnabled,
+                                    onCheckedChange = ChatCustomizationStore::setBubbleCornerEnabled,
+                                )
+                            },
+                            CardItem("bubbleCornerSlider") {
+                                MiuixSliderRow(
+                                    kind = CustomSliderKind.BubbleCorner,
+                                    custom = custom,
+                                    onCommit = ChatCustomizationStore::setBubbleCornerDp,
+                                    onEdit = { editingSlider = CustomSliderKind.BubbleCorner },
+                                )
+                            },
+                            CardItem("bubbleColorEnabled") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_bubble_colors),
+                                    summary = stringResource(R.string.custom_bubble_colors_summary),
+                                    checked = custom.bubbleColorEnabled,
+                                    onCheckedChange = ChatCustomizationStore::setBubbleColorEnabled,
+                                )
+                            },
+                            CardItem("myBubbleColor") {
+                                ArrowPreference(
+                                    title = stringResource(R.string.custom_my_bubble_color),
+                                    summary = if (custom.myBubbleColor == 0) {
+                                        stringResource(R.string.custom_bubble_color_default)
+                                    } else {
+                                        formatCustomHexColor(custom.myBubbleColor)
+                                    },
+                                    startAction = { ColorSwatchMiuix(custom.myBubbleColor) },
+                                    onClick = { colorDialogTarget = 0 },
+                                )
+                            },
+                            CardItem("otherBubbleColor") {
+                                ArrowPreference(
+                                    title = stringResource(R.string.custom_other_bubble_color),
+                                    summary = if (custom.otherBubbleColor == 0) {
+                                        stringResource(R.string.custom_bubble_color_default)
+                                    } else {
+                                        formatCustomHexColor(custom.otherBubbleColor)
+                                    },
+                                    startAction = { ColorSwatchMiuix(custom.otherBubbleColor) },
+                                    onClick = { colorDialogTarget = 1 },
+                                )
+                            },
+                            CardItem("senderNameStyle") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_sender_name_style),
+                                    summary = stringResource(R.string.custom_sender_name_style_summary),
+                                    checked = custom.senderNameStyleEnabled,
+                                    onCheckedChange = ChatCustomizationStore::setSenderNameStyleEnabled,
+                                )
+                            },
+                            CardItem("senderNameBold") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_bold),
+                                    checked = custom.senderNameBold,
+                                    onCheckedChange = ChatCustomizationStore::setSenderNameBold,
+                                )
+                            },
+                            CardItem("senderNameColor") {
+                                ArrowPreference(
+                                    title = stringResource(R.string.custom_sender_name_color),
+                                    summary = if (custom.senderNameColor == 0) {
+                                        stringResource(R.string.custom_bubble_color_default)
+                                    } else {
+                                        formatCustomHexColor(custom.senderNameColor)
+                                    },
+                                    startAction = { ColorSwatchMiuix(custom.senderNameColor) },
+                                    onClick = { colorDialogTarget = 2 },
+                                )
+                            },
+                            CardItem("senderNameScale") {
+                                MiuixSliderRow(
+                                    kind = CustomSliderKind.SenderNameScale,
+                                    custom = custom,
+                                    onCommit = ChatCustomizationStore::setSenderNameScale,
+                                    onEdit = { editingSlider = CustomSliderKind.SenderNameScale },
+                                )
+                            },
+                            CardItem("messageTextStyle") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_text_style),
+                                    summary = stringResource(R.string.custom_text_style_summary),
+                                    checked = custom.messageTextStyleEnabled,
+                                    onCheckedChange = ChatCustomizationStore::setMessageTextStyleEnabled,
+                                )
+                            },
+                            CardItem("messageTextBold") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_bold),
+                                    checked = custom.messageTextBold,
+                                    onCheckedChange = ChatCustomizationStore::setMessageTextBold,
+                                )
+                            },
+                            CardItem("messageTextScale") {
+                                MiuixSliderRow(
+                                    kind = CustomSliderKind.MessageTextScale,
+                                    custom = custom,
+                                    onCommit = ChatCustomizationStore::setMessageTextScale,
+                                    onEdit = { editingSlider = CustomSliderKind.MessageTextScale },
+                                )
+                            },
+                            CardItem("forwardCardScale") {
+                                MiuixSliderRow(
+                                    kind = CustomSliderKind.ForwardCardScale,
+                                    custom = custom,
+                                    onCommit = ChatCustomizationStore::setForwardCardScale,
+                                    onEdit = { editingSlider = CustomSliderKind.ForwardCardScale },
+                                )
+                            },
+                            CardItem("emojiHeight") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_emoji_height),
+                                    summary = stringResource(R.string.custom_emoji_height_summary),
+                                    checked = custom.emojiHeightEnabled,
+                                    onCheckedChange = ChatCustomizationStore::setEmojiHeightEnabled,
+                                )
+                            },
+                            CardItem("emojiHeightSlider") {
+                                MiuixSliderRow(
+                                    kind = CustomSliderKind.EmojiHeight,
+                                    custom = custom,
+                                    onCommit = ChatCustomizationStore::setEmojiHeightDp,
+                                    onEdit = { editingSlider = CustomSliderKind.EmojiHeight },
+                                )
+                            },
+                        ),
+                    )
+
+                    item(key = "cf_title_emoji") {
+                        MiuixSectionTitle(stringResource(R.string.custom_section_emoji_entries))
+                    }
+                    customCardItems(
+                        keyPrefix = "cfEmoji",
+                        os4 = isOs4,
+                        items = listOf(
+                            CardItem("emojiEntryEmoji") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_emoji_entry_emoji),
+                                    checked = custom.emojiTabEmojiVisible,
+                                    onCheckedChange = ChatCustomizationStore::setEmojiTabEmojiVisible,
+                                )
+                            },
+                            CardItem("emojiEntryStickers") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_emoji_entry_stickers),
+                                    checked = custom.emojiTabStickersVisible,
+                                    onCheckedChange = ChatCustomizationStore::setEmojiTabStickersVisible,
+                                )
+                            },
+                            CardItem("stickerFav") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_emoji_entry_favorites),
+                                    checked = custom.stickerTabFavoritesVisible,
+                                    onCheckedChange = ChatCustomizationStore::setStickerTabFavoritesVisible,
+                                )
+                            },
+                            CardItem("stickerAll") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_emoji_entry_all_packs),
+                                    checked = custom.stickerTabAllPacksVisible,
+                                    onCheckedChange = ChatCustomizationStore::setStickerTabAllPacksVisible,
+                                )
+                            },
+                        ),
+                    )
+
+                    item(key = "cf_title_menu") {
+                        MiuixSectionTitle(stringResource(R.string.custom_section_message_menu))
+                    }
+                    customCardItems(
+                        keyPrefix = "cfMenu",
+                        os4 = isOs4,
+                        items = listOf(
+                            CardItem("messageMenuCustom") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.custom_message_menu_custom),
+                                    summary = stringResource(R.string.custom_message_menu_custom_summary),
+                                    checked = custom.messageMenuCustomEnabled,
+                                    onCheckedChange = ChatCustomizationStore::setMessageMenuCustomEnabled,
+                                )
+                            },
+                        ) + menuActionCardsMiuix(custom),
+                    )
+
+                    item(key = "cf_bottom_padding") {
+                        Spacer(
+                            Modifier.height(
+                                WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp
+                            )
+                        )
+                    }
                 }
             }
         }

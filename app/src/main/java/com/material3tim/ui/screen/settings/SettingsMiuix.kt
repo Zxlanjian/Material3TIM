@@ -140,14 +140,9 @@ fun SettingPagerMiuix(
             contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout)
                 .only(WindowInsetsSides.Horizontal),
         ) { innerPadding ->
-            LazyColumn(
-                state = listState,
+            Box(
                 modifier = Modifier
-                    .fillMaxHeight()
-                    .scrollEndHaptic()
-                    .overScrollVertical()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection)
-                    // 采样层要早于 inset/padding：记录不透明底 + 列表内容（不含玻璃顶栏自身）。
+                    .fillMaxSize()
                     .then(
                         if (backdrop != null) {
                             Modifier
@@ -156,182 +151,190 @@ fun SettingPagerMiuix(
                         } else {
                             Modifier
                         },
-                    )
-                    .padding(horizontal = 12.dp),
-                contentPadding = rememberMiuixScaffoldContentPadding(innerPadding),
-                overscrollEffect = null,
-            ) {
-                // HyperOS4 分组卡片（CardSegment/groupedCardItems）：圆角分段 + 黑缝防透出。
-                groupedCardItems(
-                    keyPrefix = "settingsAppearance",
-                    outerTopPadding = 12.dp,
-                    outerBottomPadding = 6.dp,
-                    // 列表本身已有 12dp 水平 padding；这里再叠加默认 12dp 会变成 24dp 边距（偏大）。
-                    outerHorizontalPadding = 0.dp,
-                    items = listOf(
-                        CardItem("uiMode") {
-                            // Phase 2f：backdrop 可用时用 miuix-glass 玻璃下拉，否则回退旧 Overlay 弹层。
-                            MiuixDropdownPreference(
-                                title = stringResource(id = R.string.settings_ui_mode),
-                                summary = stringResource(id = R.string.settings_ui_mode_summary),
-                                items = UiMode.entries.map { it.name },
-                                startAction = {
-                                    Icon(
-                                        imageVector = Icons.Filled.DisplaySettings,
-                                        contentDescription = stringResource(id = R.string.settings_ui_mode),
-                                        modifier = Modifier.padding(end = 6.dp),
-                                        tint = colorScheme.onBackground,
-                                    )
-                                },
-                                selectedIndex = if (uiState.uiMode == UiMode.Material.value) 1 else 0,
-                                backdrop = backdrop,
-                                onSelectedIndexChange = actions.onSetUiModeIndex,
-                            )
-                        },
-                        CardItem("theme") {
-                            ArrowPreference(
-                                title = stringResource(id = R.string.settings_theme),
-                                summary = stringResource(id = R.string.settings_theme_summary),
-                                startAction = {
-                                    Icon(
-                                        imageVector = Icons.Filled.Palette,
-                                        contentDescription = stringResource(id = R.string.settings_theme),
-                                        modifier = Modifier.padding(end = 6.dp),
-                                        tint = colorScheme.onBackground,
-                                    )
-                                },
-                                onClick = actions.onOpenTheme,
-                            )
-                        },
-                        CardItem("customFeatures") {
-                            ArrowPreference(
-                                title = stringResource(id = R.string.settings_custom_features),
-                                summary = stringResource(id = R.string.settings_custom_features_summary),
-                                startAction = {
-                                    Icon(
-                                        imageVector = Icons.Filled.Tune,
-                                        contentDescription = null,
-                                        modifier = Modifier.padding(end = 6.dp),
-                                        tint = colorScheme.onBackground,
-                                    )
-                                },
-                                onClick = actions.onOpenCustomFeatures,
-                            )
-                        },
-                        CardItem("doubleTapPlusOne") {
-                            SwitchPreference(
-                                title = stringResource(R.string.settings_double_tap_plus_one),
-                                summary = stringResource(R.string.settings_double_tap_plus_one_summary),
-                                startAction = {
-                                    Icon(
-                                        imageVector = Icons.Filled.TouchApp,
-                                        contentDescription = null,
-                                        modifier = Modifier.padding(end = 6.dp),
-                                        tint = colorScheme.onBackground,
-                                    )
-                                },
-                                checked = uiState.enableDoubleTapPlusOne,
-                                onCheckedChange = actions.onSetDoubleTapPlusOne,
-                            )
-                        },
-                        CardItem("chatTopBarAvatar") {
-                            SwitchPreference(
-                                title = stringResource(R.string.settings_chat_top_bar_avatar),
-                                summary = stringResource(R.string.settings_chat_top_bar_avatar_summary),
-                                startAction = {
-                                    Icon(
-                                        imageVector = Icons.Filled.AccountCircle,
-                                        contentDescription = null,
-                                        modifier = Modifier.padding(end = 6.dp),
-                                        tint = colorScheme.onBackground,
-                                    )
-                                },
-                                checked = uiState.showChatTopBarAvatar,
-                                onCheckedChange = actions.onSetShowChatTopBarAvatar,
-                            )
-                        },
-                        CardItem("showChannelOnHome") {
-                            SwitchPreference(
-                                title = stringResource(R.string.settings_show_channel_on_home),
-                                summary = stringResource(R.string.settings_show_channel_on_home_summary),
-                                startAction = {
-                                    Icon(
-                                        imageVector = Icons.Filled.Forum,
-                                        contentDescription = null,
-                                        modifier = Modifier.padding(end = 6.dp),
-                                        tint = colorScheme.onBackground,
-                                    )
-                                },
-                                checked = uiState.showChannelOnHome,
-                                onCheckedChange = actions.onSetShowChannelOnHome,
-                            )
-                        },
-                        CardItem("enableImeDrag") {
-                            SwitchPreference(
-                                title = stringResource(R.string.settings_ime_drag),
-                                summary = stringResource(R.string.settings_ime_drag_summary),
-                                startAction = {
-                                    Icon(
-                                        imageVector = Icons.Filled.SwipeVertical,
-                                        contentDescription = null,
-                                        modifier = Modifier.padding(end = 6.dp),
-                                        tint = colorScheme.onBackground,
-                                    )
-                                },
-                                checked = uiState.enableImeDrag,
-                                onCheckedChange = actions.onSetEnableImeDrag,
-                            )
-                        },
-                        CardItem("quickReply") {
-                            ArrowPreference(
-                                title = stringResource(R.string.settings_quick_reply),
-                                summary = uiState.quickReplyTexts
-                                    .split('\n')
-                                    .filter { it.isNotBlank() }
-                                    .joinToString("、")
-                                    .ifBlank { stringResource(R.string.settings_quick_reply_unset) },
-                                startAction = {
-                                    Icon(
-                                        imageVector = Icons.Filled.Chat,
-                                        contentDescription = null,
-                                        modifier = Modifier.padding(end = 6.dp),
-                                        tint = colorScheme.onBackground,
-                                    )
-                                },
-                                onClick = { showQuickReply = true },
-                            )
-                        },
-                        CardItem("about") {
-                            ArrowPreference(
-                                title = stringResource(id = R.string.about),
-                                startAction = {
-                                    Icon(
-                                        imageVector = Icons.Filled.Info,
-                                        contentDescription = stringResource(id = R.string.about),
-                                        modifier = Modifier.padding(end = 6.dp),
-                                        tint = colorScheme.onBackground,
-                                    )
-                                },
-                                onClick = actions.onOpenAbout,
-                            )
-                        },
                     ),
-                )
-                item(key = "note") {
-                    Text(
-                        text = stringResource(R.string.settings_coming_soon),
-                        fontSize = 13.sp,
-                        color = colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
+            ) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .scrollEndHaptic()
+                        .overScrollVertical()
+                        .nestedScroll(scrollBehavior.nestedScrollConnection),
+                    contentPadding = rememberMiuixScaffoldContentPadding(innerPadding, extraStart = 12.dp, extraEnd = 12.dp),
+                    overscrollEffect = null,
+                ) {
+                    // HyperOS4 分组卡片（CardSegment/groupedCardItems）：圆角分段 + 黑缝防透出。
+                    groupedCardItems(
+                        keyPrefix = "settingsAppearance",
+                        outerTopPadding = 12.dp,
+                        outerBottomPadding = 6.dp,
+                        // 列表本身已有 12dp 水平 padding；这里再叠加默认 12dp 会变成 24dp 边距（偏大）。
+                        outerHorizontalPadding = 0.dp,
+                        items = listOf(
+                            CardItem("uiMode") {
+                                // Phase 2f：backdrop 可用时用 miuix-glass 玻璃下拉，否则回退旧 Overlay 弹层。
+                                MiuixDropdownPreference(
+                                    title = stringResource(id = R.string.settings_ui_mode),
+                                    summary = stringResource(id = R.string.settings_ui_mode_summary),
+                                    items = UiMode.entries.map { it.name },
+                                    startAction = {
+                                        Icon(
+                                            imageVector = Icons.Filled.DisplaySettings,
+                                            contentDescription = stringResource(id = R.string.settings_ui_mode),
+                                            modifier = Modifier.padding(end = 6.dp),
+                                            tint = colorScheme.onBackground,
+                                        )
+                                    },
+                                    selectedIndex = if (uiState.uiMode == UiMode.Material.value) 1 else 0,
+                                    backdrop = backdrop,
+                                    onSelectedIndexChange = actions.onSetUiModeIndex,
+                                )
+                            },
+                            CardItem("theme") {
+                                ArrowPreference(
+                                    title = stringResource(id = R.string.settings_theme),
+                                    summary = stringResource(id = R.string.settings_theme_summary),
+                                    startAction = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Palette,
+                                            contentDescription = stringResource(id = R.string.settings_theme),
+                                            modifier = Modifier.padding(end = 6.dp),
+                                            tint = colorScheme.onBackground,
+                                        )
+                                    },
+                                    onClick = actions.onOpenTheme,
+                                )
+                            },
+                            CardItem("customFeatures") {
+                                ArrowPreference(
+                                    title = stringResource(id = R.string.settings_custom_features),
+                                    summary = stringResource(id = R.string.settings_custom_features_summary),
+                                    startAction = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Tune,
+                                            contentDescription = null,
+                                            modifier = Modifier.padding(end = 6.dp),
+                                            tint = colorScheme.onBackground,
+                                        )
+                                    },
+                                    onClick = actions.onOpenCustomFeatures,
+                                )
+                            },
+                            CardItem("doubleTapPlusOne") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.settings_double_tap_plus_one),
+                                    summary = stringResource(R.string.settings_double_tap_plus_one_summary),
+                                    startAction = {
+                                        Icon(
+                                            imageVector = Icons.Filled.TouchApp,
+                                            contentDescription = null,
+                                            modifier = Modifier.padding(end = 6.dp),
+                                            tint = colorScheme.onBackground,
+                                        )
+                                    },
+                                    checked = uiState.enableDoubleTapPlusOne,
+                                    onCheckedChange = actions.onSetDoubleTapPlusOne,
+                                )
+                            },
+                            CardItem("chatTopBarAvatar") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.settings_chat_top_bar_avatar),
+                                    summary = stringResource(R.string.settings_chat_top_bar_avatar_summary),
+                                    startAction = {
+                                        Icon(
+                                            imageVector = Icons.Filled.AccountCircle,
+                                            contentDescription = null,
+                                            modifier = Modifier.padding(end = 6.dp),
+                                            tint = colorScheme.onBackground,
+                                        )
+                                    },
+                                    checked = uiState.showChatTopBarAvatar,
+                                    onCheckedChange = actions.onSetShowChatTopBarAvatar,
+                                )
+                            },
+                            CardItem("showChannelOnHome") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.settings_show_channel_on_home),
+                                    summary = stringResource(R.string.settings_show_channel_on_home_summary),
+                                    startAction = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Forum,
+                                            contentDescription = null,
+                                            modifier = Modifier.padding(end = 6.dp),
+                                            tint = colorScheme.onBackground,
+                                        )
+                                    },
+                                    checked = uiState.showChannelOnHome,
+                                    onCheckedChange = actions.onSetShowChannelOnHome,
+                                )
+                            },
+                            CardItem("enableImeDrag") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.settings_ime_drag),
+                                    summary = stringResource(R.string.settings_ime_drag_summary),
+                                    startAction = {
+                                        Icon(
+                                            imageVector = Icons.Filled.SwipeVertical,
+                                            contentDescription = null,
+                                            modifier = Modifier.padding(end = 6.dp),
+                                            tint = colorScheme.onBackground,
+                                        )
+                                    },
+                                    checked = uiState.enableImeDrag,
+                                    onCheckedChange = actions.onSetEnableImeDrag,
+                                )
+                            },
+                            CardItem("quickReply") {
+                                ArrowPreference(
+                                    title = stringResource(R.string.settings_quick_reply),
+                                    summary = uiState.quickReplyTexts
+                                        .split('\n')
+                                        .filter { it.isNotBlank() }
+                                        .joinToString("、")
+                                        .ifBlank { stringResource(R.string.settings_quick_reply_unset) },
+                                    startAction = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Chat,
+                                            contentDescription = null,
+                                            modifier = Modifier.padding(end = 6.dp),
+                                            tint = colorScheme.onBackground,
+                                        )
+                                    },
+                                    onClick = { showQuickReply = true },
+                                )
+                            },
+                            CardItem("about") {
+                                ArrowPreference(
+                                    title = stringResource(id = R.string.about),
+                                    startAction = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Info,
+                                            contentDescription = stringResource(id = R.string.about),
+                                            modifier = Modifier.padding(end = 6.dp),
+                                            tint = colorScheme.onBackground,
+                                        )
+                                    },
+                                    onClick = actions.onOpenAbout,
+                                )
+                            },
+                        ),
                     )
-                }
-                item(key = "bottom_padding") {
-                    Spacer(
-                        Modifier.height(
-                            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
-                                    24.dp
+                    item(key = "note") {
+                        Text(
+                            text = stringResource(R.string.settings_coming_soon),
+                            fontSize = 13.sp,
+                            color = colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
                         )
-                    )
+                    }
+                    item(key = "bottom_padding") {
+                        Spacer(
+                            Modifier.height(
+                                WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
+                                        24.dp
+                            )
+                        )
+                    }
                 }
             }
         }
