@@ -12,6 +12,8 @@ import androidx.compose.ui.res.stringResource
 import com.material3tim.R
 import com.material3tim.data.model.ChatMessage
 import com.material3tim.data.model.ChatMessageType
+import com.material3tim.data.model.ChatPart
+import com.material3tim.data.model.ChatPartKind
 import com.material3tim.data.model.FileKind
 import com.material3tim.data.source.AppDataSources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -21,7 +23,10 @@ import com.material3tim.ui.navigation3.LocalNavigator
 import com.material3tim.ui.navigation3.Route
 import com.material3tim.ui.screen.profile.fileKindIcon
 import androidx.compose.ui.graphics.vector.ImageVector
+import android.content.Context
 import android.util.Log
+import android.widget.Toast
+import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -116,6 +121,31 @@ fun ChatSearchScreen(chatId: String) {
             result == null -> ChatSearchUiState.Failed
             result.isEmpty() -> ChatSearchUiState.Empty
             else -> ChatSearchUiState.Results(result)
+        }
+    }
+
+    // 图片缩略图 \/ ARK 预览图 \/ 文件路径由内核异步下载：首帧结果可能缺本地路径，
+    // 与聊天页一样在仍有缺失媒体时轮询重新映射结果消息（只重取已命中的 msgId，不重新搜索）。
+    val resultMessages = (state as? ChatSearchUiState.Results)?.messages
+    val hasPendingMedia = resultMessages?.any(::chatSearchNeedsMediaRefresh) == true
+    val resultMediaKey = resultMessages?.joinToString(",") { "${it.id}:${it.msgId}" }.orEmpty()
+    LaunchedEffect(chatId, keyword, category, retryTick, resultMediaKey, hasPendingMedia) {
+        if (!hasPendingMedia || resultMessages == null) return@LaunchedEffect
+        var current = resultMessages
+        var attempts = 0
+        while (attempts < 12 && current.any(::chatSearchNeedsMediaRefresh)) {
+            delay(1200)
+            attempts += 1
+            val refreshed = withContext(Dispatchers.IO) {
+                runCatching {
+                    AppDataSources.messageSource?.refreshChatSearchMessages(chatId, current)
+                }.getOrNull()
+            } ?: break
+            val normalized = refreshed.distinctBy { it.id }
+            if (normalized != current) {
+                current = normalized
+                state = ChatSearchUiState.Results(normalized)
+            }
         }
     }
 
@@ -248,3 +278,225 @@ internal fun chatSearchFileMeta(fileName: String, rawSize: String): String = bui
         .takeIf { it.isNotBlank() }
         ?.let(::add)
 }.joinToString(" · ")
+
+/** 结果里 http(s) 链接与 www. 裸域名的粗略匹配（与聊天气泡 LinkText 的规则一致）。 */
+private val ChatSearchUrlRegex = Regex(
+    """(https?://[^\s<>"“”‘’（）()【】\[\]{}，。！？；：、]+|(?<![\w.])www\.[^\s<>"“”‘’（）()【】\[\]{}，。！？；：、]+)""",
+    RegexOption.IGNORE_CASE,
+)
+
+private val ChatSearchUrlTrailingPunctuation = charArrayOf(
+    '.', ',', ';', ':', '!', '?', ')', ']', '}', '。', '，', '；', '：', '！', '？', '、',
+)
+
+/** 提取文本里的第一个链接（末尾标点修剪；www 开头补 https://）；没有返回 null。 */
+internal fun chatSearchTextLinkUrl(text: String): String? {
+    if (text.isBlank()) return null
+    val raw = ChatSearchUrlRegex.find(text)?.value
+        ?.trimEnd(*ChatSearchUrlTrailingPunctuation)
+        ?.trim()
+        .orEmpty()
+    if (raw.isEmpty()) return null
+    return if (raw.startsWith("http", ignoreCase = true)) raw else "https://$raw"
+}
+
+/** 查找聊天记录结果里的链接预览（链接类型 / 含 URL 的文本 / 非群公告 ARK 卡片共用）。 */
+internal data class ChatSearchLinkInfo(
+    val title: String,
+    val url: String,
+    val desc: String = "",
+    val source: String = "",
+    val previewPath: String? = null,
+)
+
+/**
+ * 解析结果消息的链接预览信息；不是链接返回 null。
+ * 同时作为宿主「链接」分类的判定依据（TimBridge 复用同一函数），保证搜索与展示一致。
+ */
+internal fun chatSearchLinkInfo(message: ChatMessage): ChatSearchLinkInfo? {
+    return when (message.type) {
+        ChatMessageType.LINK -> {
+            val text = message.content.trim()
+            val url = message.arkJumpUrl.trim().ifBlank { chatSearchTextLinkUrl(text).orEmpty() }
+            if (text.isBlank() && url.isBlank()) {
+                null
+            } else {
+                ChatSearchLinkInfo(
+                    title = message.arkTitle.ifBlank { text },
+                    url = url,
+                    desc = message.arkDesc,
+                    source = message.arkSource.ifBlank { message.arkPrompt },
+                    previewPath = message.arkPreviewPath,
+                )
+            }
+        }
+
+        ChatMessageType.ARK -> {
+            // 群公告卡片不是网页链接（点击进本群公告页），不归入「链接」。
+            val url = message.arkJumpUrl.trim()
+            if (message.arkGroupNotice || url.isBlank()) {
+                null
+            } else {
+                ChatSearchLinkInfo(
+                    title = message.arkTitle.ifBlank { message.content.trim() },
+                    url = url,
+                    desc = message.arkDesc,
+                    source = message.arkSource.ifBlank { message.arkPrompt },
+                    previewPath = message.arkPreviewPath,
+                )
+            }
+        }
+
+        ChatMessageType.TEXT -> {
+            val url = chatSearchTextLinkUrl(message.content) ?: return null
+            ChatSearchLinkInfo(
+                title = message.content.trim(),
+                url = url,
+            )
+        }
+
+        else -> null
+    }
+}
+
+/** 结果里的可见图片片段（排除行内小黄脸 / 超级表情）。 */
+internal fun chatSearchImageParts(message: ChatMessage): List<ChatPart> =
+    message.parts.filter { it.kind == ChatPartKind.IMAGE && !it.isSystemFace && !it.isSuperEmoji }
+
+/** 图片结果的首个本地缩略图路径（单图 imagePath 或混排 parts 的第一个图片）。 */
+internal fun chatSearchImagePath(message: ChatMessage): String? {
+    message.imagePath?.takeIf { it.isNotBlank() }?.let { return it }
+    return chatSearchImageParts(message)
+        .firstOrNull { !it.imagePath.isNullOrBlank() }
+        ?.imagePath
+}
+
+/** 图片结果数量（多图消息用于角标计数）。 */
+internal fun chatSearchImageCount(message: ChatMessage): Int {
+    val parts = chatSearchImageParts(message)
+    if (parts.isNotEmpty()) return parts.size
+    return if (message.type == ChatMessageType.IMAGE) 1 else 0
+}
+
+/** 该结果是否按图片卡片渲染（有图片元素或图片消息）。 */
+internal fun chatSearchIsImageResult(message: ChatMessage): Boolean =
+    message.type == ChatMessageType.IMAGE || chatSearchImageParts(message).isNotEmpty()
+
+/** 结果里还有待内核异步下载/回填的媒体（图片缩略图、ARK 预览图）时继续轮询刷新。 */
+internal fun chatSearchNeedsMediaRefresh(message: ChatMessage): Boolean {
+    if (chatSearchIsImageResult(message) && chatSearchImagePath(message).isNullOrBlank()) return true
+    if (message.type == ChatMessageType.ARK &&
+        message.arkPreviewUrl.isNotBlank() &&
+        message.arkPreviewPath.isNullOrBlank()
+    ) {
+        return true
+    }
+    return false
+}
+
+/** 打开链接结果的 URL：http(s) 走项目统一的 ExternalLink（QQ 域名 TIM 浏览器 / 其它 Custom Tabs），
+ *  其它 schema（mqqapi:// 等小程序/卡片）交给 TIM 的 JumpActivity。 */
+internal fun openChatSearchLink(context: Context, url: String) {
+    val target = url.trim()
+    if (target.isEmpty()) return
+    if (target.startsWith("http://", ignoreCase = true) ||
+        target.startsWith("https://", ignoreCase = true)
+    ) {
+        com.material3tim.ui.util.ExternalLink.open(context, target)
+    } else if (target.contains("://")) {
+        openArkJump(context, target)
+    }
+}
+
+/**
+ * 结果里文件消息的预览/打开（走 TIM 自己的链路）：
+ * 1) 已下载（message.mediaPath 或 bridge 已缓存路径）→ messageSource.openLocalFile（TIM FileProvider + 系统查看器）；
+ * 2) 未下载 → startFileDownload（内核 richmedia 请求）→ 轮询进度与 downloadedFilePath → openLocalFile。
+ * 阻塞操作都在 IO 线程；成功打开返回 true，失败给出 Toast。
+ */
+internal suspend fun openChatSearchFile(
+    context: Context,
+    message: ChatMessage,
+    onProgress: (Int) -> Unit = {},
+): Boolean {
+    val source = AppDataSources.messageSource ?: return false
+    val chatId = message.chatId.ifBlank { "" }
+    val msgId = message.msgId.takeIf { it > 0L } ?: message.chatRecordMsgId
+    val elementId = message.elementId
+    val localPath = message.mediaPath?.takeIf { it.isNotBlank() && File(it).isFile }
+        ?: if (msgId > 0L && elementId > 0L) {
+            withContext(Dispatchers.IO) {
+                runCatching { source.downloadedFilePath(chatId, msgId, elementId) }.getOrNull()
+            }?.takeIf { File(it).isFile }
+        } else {
+            null
+        }
+    if (!localPath.isNullOrBlank()) {
+        val opened = withContext(Dispatchers.IO) {
+            runCatching { source.openLocalFile(localPath) }.getOrDefault(false)
+        }
+        if (!opened) {
+            Toast.makeText(
+                context,
+                context.getString(R.string.chat_file_open_failed),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+        return opened
+    }
+    if (chatId.isBlank() || msgId <= 0L || elementId == 0L) {
+        Toast.makeText(
+            context,
+            context.getString(R.string.chat_file_open_failed),
+            Toast.LENGTH_SHORT,
+        ).show()
+        return false
+    }
+    Toast.makeText(
+        context,
+        context.getString(R.string.chat_file_downloading),
+        Toast.LENGTH_SHORT,
+    ).show()
+    val started = withContext(Dispatchers.IO) {
+        runCatching { source.startFileDownload(chatId, msgId, elementId) }.getOrDefault(false)
+    }
+    if (!started) {
+        Toast.makeText(
+            context,
+            context.getString(R.string.chat_file_download_failed),
+            Toast.LENGTH_SHORT,
+        ).show()
+        return false
+    }
+    onProgress(-1)
+    val deadline = System.currentTimeMillis() + 180_000L
+    while (System.currentTimeMillis() < deadline) {
+        delay(300)
+        val progress = withContext(Dispatchers.IO) {
+            runCatching { source.fileDownloadProgress(chatId, msgId, elementId) }.getOrDefault(-1)
+        }
+        onProgress(progress)
+        val downloaded = withContext(Dispatchers.IO) {
+            runCatching { source.downloadedFilePath(chatId, msgId, elementId) }.getOrNull()
+        }
+        if (!downloaded.isNullOrBlank()) {
+            val opened = withContext(Dispatchers.IO) {
+                runCatching { source.openLocalFile(downloaded) }.getOrDefault(false)
+            }
+            if (!opened) {
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.chat_file_open_failed),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+            return opened
+        }
+    }
+    Toast.makeText(
+        context,
+        context.getString(R.string.chat_file_download_failed),
+        Toast.LENGTH_SHORT,
+    ).show()
+    return false
+}

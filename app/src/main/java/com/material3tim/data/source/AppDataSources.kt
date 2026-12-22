@@ -170,6 +170,12 @@ interface MessageSource {
     fun loadChatImageOriginal(chatId: String, msgId: Long, elementId: Long): String? = null
 
     /**
+     * 查找聊天记录结果媒体补齐：按 msgId 重新映射图片缩略图 / ARK 预览图 / 本地文件路径。
+     * 阻塞，IO 线程调用；失败返回 null。
+     */
+    fun refreshChatSearchMessages(chatId: String, messages: List<ChatMessage>): List<ChatMessage>? = null
+
+    /**
      * 用系统录音机录音并作为语音消息发送到 [chatId]：拉起 MediaStore.RECORD_SOUND，
      * 结果经 TimUiHook.onActivityResult → 桥接复制/转码 → TIM 语音发送链路。
      * 返回 false 表示没有前台 Activity / 已有记录进行中（独立 App 默认 false）。

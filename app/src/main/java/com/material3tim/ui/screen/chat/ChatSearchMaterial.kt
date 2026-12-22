@@ -1,6 +1,8 @@
 package com.material3tim.ui.screen.chat
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +27,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,13 +46,20 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
@@ -61,6 +74,9 @@ import com.material3tim.ui.component.material.ExpressiveScaffold
 import com.material3tim.ui.component.material.TonalCard
 import com.material3tim.ui.component.material.TopBarBackButton
 import com.material3tim.ui.component.material.expressiveTopAppBarColors
+import com.material3tim.ui.component.rememberLocalImage
+import java.io.File
+import kotlinx.coroutines.launch
 
 /**
  * 查找聊天记录页（Material 3 Expressive 风格）：
@@ -334,16 +350,23 @@ private fun ChatSearchResultRowMaterial(
                 }
             }
             Spacer(Modifier.height(4.dp))
-            if (message.type == ChatMessageType.FILE) {
-                ChatSearchFilePreviewMaterial(message)
-            } else {
-                Text(
-                    text = chatSearchMessagePreview(message),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            when {
+                message.type == ChatMessageType.FILE -> ChatSearchFilePreviewMaterial(message)
+                chatSearchIsImageResult(message) -> ChatSearchImagePreviewMaterial(message)
+                else -> {
+                    val link = chatSearchLinkInfo(message)
+                    if (link != null) {
+                        ChatSearchLinkPreviewMaterial(link)
+                    } else {
+                        Text(
+                            text = chatSearchMessagePreview(message),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
     }
@@ -376,6 +399,12 @@ private fun ChatSearchFilePreviewMaterial(message: ChatMessage) {
         FileKind.OTHER -> colorScheme.onSurfaceVariant
     }
     val meta = chatSearchFileMeta(fileName, message.fileSize)
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var previewing by remember { mutableStateOf(false) }
+    var progress by remember { mutableIntStateOf(-1) }
+    // 已下载（mediaPath 指向存在的本地文件）显示「打开」，否则显示「下载」。
+    val downloaded = !message.mediaPath.isNullOrBlank() && File(message.mediaPath).isFile
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -413,6 +442,185 @@ private fun ChatSearchFilePreviewMaterial(message: ChatMessage) {
                 )
             }
         }
+        Spacer(Modifier.width(8.dp))
+        IconButton(
+            onClick = {
+                if (!previewing) {
+                    scope.launch {
+                        previewing = true
+                        progress = -1
+                        openChatSearchFile(context, message) { progress = it }
+                        previewing = false
+                        progress = -1
+                    }
+                }
+            },
+            modifier = Modifier.size(40.dp),
+        ) {
+            if (previewing) {
+                val value = progress
+                if (value in 0..100) {
+                    CircularProgressIndicator(
+                        progress = { value / 100f },
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = if (downloaded) {
+                        Icons.AutoMirrored.Filled.OpenInNew
+                    } else {
+                        Icons.Filled.Download
+                    },
+                    contentDescription = stringResource(R.string.group_files_open),
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
+/** 图片搜索结果预览：左侧 56dp 缩略图（多图角标），右侧结果摘要。 */
+@Composable
+private fun ChatSearchImagePreviewMaterial(message: ChatMessage) {
+    val colorScheme = MaterialTheme.colorScheme
+    val image = rememberLocalImage(chatSearchImagePath(message), maxDimension = 192)
+    val count = chatSearchImageCount(message)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(56.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(colorScheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (image != null) {
+                Image(
+                    bitmap = image,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.Image,
+                    contentDescription = null,
+                    tint = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            if (count > 1) {
+                Text(
+                    text = stringResource(R.string.chat_search_image_count, count),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colorScheme.inverseOnSurface,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(2.dp)
+                        .background(colorScheme.inverseSurface, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 3.dp, vertical = 1.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = chatSearchMessagePreview(message),
+            style = MaterialTheme.typography.bodyMedium,
+            color = colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/** 链接搜索结果预览：卡片本体点击打开链接；外层卡片头部仍点击跳原消息。 */
+@Composable
+private fun ChatSearchLinkPreviewMaterial(info: ChatSearchLinkInfo) {
+    val colorScheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val preview = rememberLocalImage(info.previewPath, maxDimension = 192)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(colorScheme.surfaceContainerHigh)
+            .clickable { openChatSearchLink(context, info.url) }
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(colorScheme.surfaceContainerHighest),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (preview != null) {
+                Image(
+                    bitmap = preview,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.Link,
+                    contentDescription = null,
+                    tint = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = info.title.ifBlank { stringResource(R.string.chat_link_message) },
+                style = MaterialTheme.typography.titleSmall,
+                color = colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (info.desc.isNotBlank()) {
+                Text(
+                    text = info.desc,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val sourceLine = listOf(info.source, info.url)
+                .filter { it.isNotBlank() }
+                .joinToString(" · ")
+            if (sourceLine.isNotBlank()) {
+                Text(
+                    text = sourceLine,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+            contentDescription = null,
+            tint = colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 

@@ -257,6 +257,7 @@
     <string name="chat_search_category_other">其他</string>
     <string name="chat_search_retry">重试</string>
     <string name="chat_search_category_empty">该类型下没有聊天记录</string>
+    <string name="chat_search_image_count">共 %1$d 张</string>
 
     <!-- ========== 全局搜索 ========== -->
     <string name="global_search_title">搜索</string>
