@@ -95,6 +95,8 @@
     <string name="chat_tag_qq_red_packet">[QQ红包]</string>
     <string name="chat_tag_reply_me">[有人回复我]</string>
     <string name="chat_tag_special_care">[特别关心]</string>
+    <!-- 名称旁红色「特别关心」标记（摘要已被 @我 等标签占用时显示） -->
+    <string name="chat_list_special_care_tag">特别关心</string>
 
     <!-- ========== 语音消息播放 / 消息撤回 ========== -->
     <string name="chat_voice_unavailable">语音文件未就绪</string>

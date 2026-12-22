@@ -5,6 +5,7 @@ import com.material3tim.data.model.ChatItem
 import com.material3tim.data.model.ChatMember
 import com.material3tim.data.model.ChatMessage
 import com.material3tim.data.model.ChatMessageType
+import com.material3tim.data.model.ChatPreviewTag
 import com.material3tim.data.model.ContactDetail
 import com.material3tim.data.model.ContactItem
 import com.material3tim.data.model.UserProfile
@@ -45,6 +46,8 @@ object ChatRepository {
             isGroup = true,
             memberCount = 8,
             avatarSeed = 5,
+            hasAtMe = true,
+            previewTag = ChatPreviewTag.AtMe,
         ),
         ChatItem(
             id = "chat_mom",
@@ -55,6 +58,8 @@ object ChatRepository {
             isPinned = true,
             avatarSeed = 8,
             isOnline = true,
+            isSpecialCare = true,
+            previewTag = ChatPreviewTag.SpecialCare,
         ),
         ChatItem(
             id = "chat_product",

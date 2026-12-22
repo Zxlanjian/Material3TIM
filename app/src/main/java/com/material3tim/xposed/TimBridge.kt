@@ -746,6 +746,9 @@ internal object TimBridge {
     /** 已打印过提醒标签的 chatId|tag（首条日志诊断用，避免每次刷屏）。 */
     private val loggedChatTags = ConcurrentHashMap.newKeySet<String>()
 
+    /** @我 / 特别关心状态变化日志去重（前缀 atMe: / specialCare: 供真机 logcat 验证）。 */
+    private val loggedAtMeCare = ConcurrentHashMap.newKeySet<String>()
+
     /** 文件下载进度日志去重：chatId:msgId:elementId -> 上次进度（仅在变化时打日志）。 */
     private val fileProgressLogged = ConcurrentHashMap<String, Int>()
 
@@ -4579,20 +4582,23 @@ internal object TimBridge {
     }
 
     /**
-     * 聊天卡片提醒标签（只在 unread>0 时显示）+ 该会话所有 msgBox 事件消息 seq。
+     * 聊天卡片提醒标签 + 该会话所有 msgBox 事件消息 seq，同时返回 @我 / 特别关心原始标记。
      *
-     * 标签优先级（尽量贴近 TIM 原生 RecentContact 前缀；同一会话只展示一个）：
-     * 1) 群聊 @ 位掩码 atType（`atType & 4` = [有人@我]，`atType & 1` = [@全体成员]）；
-     * 2) `listOfSpecificEventTypeInfosInMsgBox` 事件：
-     *    1002 [有人回复我] / 2001 [有新文件] / 2003 [新的作业] /
+     * 标签优先级（贴近 TIM 原生 RecentContact 前缀；同一会话只展示一个）：
+     * 1) 1002 [有人回复我] 保持最高（TIM 回复提醒不带 @ 文本，atType 也可能置位，避免误显示成 @我）；
+     * 2) 群聊 @ 位掩码 atType（`atType & 4` = [有人@我]，`atType & 1` = [@全体成员]，TIM 原生 @我 优先于 @全体）；
+     * 3) `listOfSpecificEventTypeInfosInMsgBox` 事件：2001 [有新文件] / 2003 [新的作业] /
      *    2004,2005 [群公告] / 1007 [QQ红包] / 1004 [@我的红包] / 1005 [@我的礼物]；
-     * 3) `specialCareFlag != 0` -> [特别关心]。
-     * 4) 同时收集所有事件 msgInfos 的 msgSeq，供聊天页「向上箭头」按钮逐条跳转。
+     * 4) `specialCareFlag != 0` -> [特别关心]。
+     * 5) 同时收集所有事件 msgInfos 的 msgSeq，供聊天页「向上箭头」按钮逐条跳转。
+     * @我 标记即使 unread=0 也保留（TIM 的 atType 位本身就是未读 @ 标记）；特别关心 tag 仅未读时显示。
      * 反射失败一律空结果，不崩。
      */
     private data class PreviewTagResult(
         val tag: ChatPreviewTag?,
         val eventSeqs: List<Long> = emptyList(),
+        val hasAtMe: Boolean = false,
+        val isSpecialCare: Boolean = false,
     )
 
     private fun chatPreviewTag(
@@ -4602,7 +4608,6 @@ internal object TimBridge {
         tagSource: Any?,
         chatId: String,
     ): PreviewTagResult {
-        if (unread <= 0) return PreviewTagResult(null)
         return runCatching {
             // wrapper a() 的精简 RecentContactInfo 里 atType/listOfSpecific/specialCareFlag 是空的，
             // 优先用完整 recent 对象；字段缺失时再回退原对象。
@@ -4610,31 +4615,57 @@ internal object TimBridge {
             val sourceLabel = if (tagSource != null) "full" else "recent"
             val atType = readTagInt(source, "getAtType")
                 .takeIf { it != 0 } ?: readTagInt(info, "getAtType")
+            val specialCareFlag = readTagInt(source, "getSpecialCareFlag")
+                .takeIf { it != 0 } ?: readTagInt(info, "getSpecialCareFlag")
+            val atMe = isGroup && (atType and 4 != 0)
+            val atAll = isGroup && (atType and 1 != 0)
+            val isSpecialCare = specialCareFlag != 0
+            if (loggedAtMeCare.add("$chatId|atMe=$atMe|care=$isSpecialCare")) {
+                if (atMe) {
+                    Log.i(
+                        TAG,
+                        "atMe: chatId=$chatId atType=$atType unread=$unread source=$sourceLabel",
+                    )
+                }
+                if (isSpecialCare) {
+                    Log.i(
+                        TAG,
+                        "specialCare: chatId=$chatId flag=$specialCareFlag unread=$unread source=$sourceLabel",
+                    )
+                }
+            }
+            if (unread <= 0) {
+                // 未读为 0 仍保留 @我 标记（TIM atType 通常已随已读清零；残留时按用户要求仍显示）。
+                val tag = if (atMe) ChatPreviewTag.AtMe else null
+                if (tag != null && loggedChatTags.add("$chatId|$tag")) {
+                    Log.i(TAG, "chatTag: chatId=$chatId atType=$atType unread=0 -> $tag")
+                }
+                return@runCatching PreviewTagResult(
+                    tag = tag,
+                    hasAtMe = atMe,
+                    isSpecialCare = isSpecialCare,
+                )
+            }
             val events = msgBoxEvents(source).ifEmpty { msgBoxEvents(info) }
             val eventTypes = events.mapTo(HashSet()) { it.first }
             val eventSeqs = events.mapNotNull { seq ->
                 seq.second.takeIf { it > 0L }
             }.distinct().sortedDescending()
-            val atMe = isGroup && (atType and 4 != 0)
-            val atAll = isGroup && (atType and 1 != 0)
             val tag: ChatPreviewTag? = when {
                 // 有「有人回复我」事件时优先显示回复，而不是被 atType 的 @我 抢走
                 // （TIM 原生的回复提醒不带 @ 文本，仅 atType 也会置位）。
                 1002 in eventTypes -> ChatPreviewTag.ReplyMe
+                atMe -> ChatPreviewTag.AtMe
+                atAll -> ChatPreviewTag.AtAll
                 1005 in eventTypes -> ChatPreviewTag.MyGift
                 2003 in eventTypes -> ChatPreviewTag.NewHomework
-                atAll -> ChatPreviewTag.AtAll
-                atMe -> ChatPreviewTag.AtMe
                 2001 in eventTypes || 2000 in eventTypes || 2002 in eventTypes ->
                     ChatPreviewTag.NewFile
                 2004 in eventTypes || 2005 in eventTypes -> ChatPreviewTag.GroupNotice
                 1007 in eventTypes -> ChatPreviewTag.QQRedPacket
                 1004 in eventTypes -> ChatPreviewTag.MyRedPacket
-                else -> {
-                    val specialCare = readTagInt(source, "getSpecialCareFlag")
-                        .takeIf { it != 0 } ?: readTagInt(info, "getSpecialCareFlag")
-                    if (specialCare != 0) ChatPreviewTag.SpecialCare else null
-                }
+                isSpecialCare -> ChatPreviewTag.SpecialCare
+                else -> null
             }
             if (tag != null && loggedChatTags.add("$chatId|$tag")) {
                 val digests = msgBoxEventDigests(source)
@@ -4645,7 +4676,7 @@ internal object TimBridge {
                         "source=$sourceLabel -> $tag jumpSeqs=$eventSeqs",
                 )
             }
-            PreviewTagResult(tag, eventSeqs)
+            PreviewTagResult(tag, eventSeqs, hasAtMe = atMe, isSpecialCare = isSpecialCare)
         }.getOrElse { PreviewTagResult(null) }
     }
 
@@ -4993,6 +5024,8 @@ internal object TimBridge {
             avatarPath = avatarPath,
             dataLineKind = dataLineKind,
             previewTag = previewTagInfo.tag,
+            hasAtMe = previewTagInfo.hasAtMe,
+            isSpecialCare = previewTagInfo.isSpecialCare,
             previewParts = previewParts,
             previewEventSeqs = previewTagInfo.eventSeqs,
         )
