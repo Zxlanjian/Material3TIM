@@ -1,5 +1,7 @@
 package com.material3tim.ui.screen.profile
 
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
 import com.material3tim.ui.component.miuix.rememberMiuixScaffoldContentPadding
 
 import androidx.compose.foundation.background
