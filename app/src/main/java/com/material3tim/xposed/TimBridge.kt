@@ -16584,10 +16584,13 @@ internal object TimBridge {
         }
     }
 
+    /** 分类筛选扫描最近历史的消息窗口：避免只取 limit(50) 条导致活跃群聊各类型恒为空。 */
+    private const val CHAT_SEARCH_TYPE_SCAN_LIMIT = 500
+
     /** 类型筛选分类 key → 判定（与 UI ChatSearchCategory.key 对齐）。 */
     private fun chatSearchMatchesCategory(message: ChatMessage, category: String): Boolean {
         val t = message.type
-        return when (category) {
+        return when (category.trim().lowercase()) {
             "all" -> true
             "image" -> t == com.material3tim.data.model.ChatMessageType.IMAGE
             "video" -> t == com.material3tim.data.model.ChatMessageType.VIDEO
@@ -16595,7 +16598,8 @@ internal object TimBridge {
             "link" -> t == com.material3tim.data.model.ChatMessageType.LINK
             "voice" -> t == com.material3tim.data.model.ChatMessageType.VOICE
             "emoji" -> t == com.material3tim.data.model.ChatMessageType.SUPER_EMOJI ||
-                t == com.material3tim.data.model.ChatMessageType.SYS_FACE
+                t == com.material3tim.data.model.ChatMessageType.SYS_FACE ||
+                (t == com.material3tim.data.model.ChatMessageType.IMAGE && message.isEmojiImage)
             "other" -> t != com.material3tim.data.model.ChatMessageType.TEXT &&
                 t != com.material3tim.data.model.ChatMessageType.SYSTEM &&
                 t != com.material3tim.data.model.ChatMessageType.IMAGE &&
@@ -16609,10 +16613,21 @@ internal object TimBridge {
         }
     }
 
+    /** 本地关键词兜底：正文/文件名/发送者名称包含关键词（不区分大小写）。 */
+    private fun chatSearchMatchesKeyword(message: ChatMessage, query: String): Boolean =
+        query.isEmpty() ||
+            message.content.contains(query, ignoreCase = true) ||
+            message.senderName.contains(query, ignoreCase = true)
+
     /**
-     * 按类型筛选会话聊天记录：内核 searchChatMsgs 的 filterMsgType 类型枚举未公开（不猜测），
-     * 这里用已有内核搜索（关键词非空）或最近消息（关键词为空）取回后按 ChatMessage.type 本地过滤。
-     * 阻塞，IO 线程；失败返回 null。
+     * 按类型筛选会话聊天记录。
+     *
+     * 内核 searchChatMsgs 的 filterMsgType 类型枚举未公开（不猜测），因此：
+     * - 无关键词按类型浏览：扫描最近 [CHAT_SEARCH_TYPE_SCAN_LIMIT] 条历史再本地过滤
+     *   （旧实现只取 limit=50 条，活跃群聊最近 50 条几乎全是文本 → 图片/文件/视频等恒为空）；
+     * - 有关键词：内核搜索多取候选（指定类型时最多 100 条）再本地过滤；
+     * - 群聊关键词搜索无结果/失败：再用最近历史做一次本地「关键词 + 类型」兜底。
+     * 结果按时间倒序、最多 limit 条。阻塞，IO 线程；失败返回 null。
      */
     fun searchChatMessagesByType(
         chatId: String,
@@ -16623,24 +16638,65 @@ internal object TimBridge {
         if (!isHost) return null
         val query = keyword.trim()
         val max = limit.coerceIn(1, 200)
-        val cat = category.ifBlank { "all" }
+        val cat = category.trim().lowercase().ifBlank { "all" }
         return try {
-            val base = if (query.isNotEmpty()) {
-                searchChatMessages(chatId, query, max)
-            } else {
-                loadMessages(chatId, max)
-            } ?: return null
-            val filtered = base.filter { chatSearchMatchesCategory(it, cat) }.take(max)
-            Log.i(
-                TAG,
-                "chatSetting: searchChatMessagesByType($chatId, \"$query\", cat=$cat) " +
-                    "${filtered.size}/${base.size}",
-            )
-            filtered
+            // 群助手二级页等入口可能未经过最近会话列表，补登记 chatMeta / Contact，保证 loadMessages 可用。
+            val meta = ensureChatContext(chatId)
+            val isGroup = meta?.isGroup == true
+            if (contacts[chatId] == null && meta != null) ensureKernelContact(chatId, meta)
+            val newestFirst = compareByDescending<ChatMessage> { it.timestampMs }
+                .thenByDescending { it.seq }
+            var result: List<ChatMessage>? = null
+            var scanned = 0
+            var source = "kernel"
+            if (query.isNotEmpty()) {
+                val searchMax = if (cat == "all") max else maxOf(max, 100)
+                val found = searchChatMessages(chatId, query, searchMax)
+                scanned = found?.size ?: 0
+                if (found != null) {
+                    result = found
+                        .filter { chatSearchMatchesCategory(it, cat) }
+                        .sortedWith(newestFirst)
+                        .take(max)
+                }
+            }
+            // 空关键词指定类型，或群聊关键词搜索无结果：扫描最近历史本地过滤。
+            val needHistoryScan = cat != "all" &&
+                (query.isEmpty() || (isGroup && result.isNullOrEmpty()))
+            if (needHistoryScan) {
+                val recent = loadMessages(chatId, CHAT_SEARCH_TYPE_SCAN_LIMIT)
+                if (recent != null) {
+                    scanned = maxOf(scanned, recent.size)
+                    result = recent
+                        .filter {
+                            chatSearchMatchesCategory(it, cat) &&
+                                chatSearchMatchesKeyword(it, query)
+                        }
+                        .sortedWith(newestFirst)
+                        .take(max)
+                    source = if (query.isEmpty()) "history" else "history-fallback"
+                } else if (result == null) {
+                    Log.w(TAG, "chatSearch: history scan failed chatId=$chatId cat=$cat")
+                }
+            }
+            // 正常 UI 不会以「空关键词 + 全部」调用，这里保持接口语义返回最近记录。
+            if (result == null && query.isEmpty() && cat == "all") {
+                result = loadMessages(chatId, max)?.sortedWith(newestFirst)
+                source = "history-all"
+            }
+            result?.let {
+                Log.i(
+                    TAG,
+                    "chatSearch: chatId=$chatId keyword=\"$query\" category=$cat source=$source " +
+                        "group=$isGroup scanned=$scanned results=${it.size}",
+                )
+            }
+            result
         } catch (t: Throwable) {
             Log.w(
                 TAG,
-                "chatSetting: searchChatMessagesByType failed: ${t.javaClass.simpleName} ${t.message}",
+                "chatSearch: searchChatMessagesByType failed chatId=$chatId cat=$cat: " +
+                    "${t.javaClass.simpleName} ${t.message}",
             )
             null
         }

@@ -21,6 +21,7 @@ import com.material3tim.ui.navigation3.LocalNavigator
 import com.material3tim.ui.navigation3.Route
 import com.material3tim.ui.screen.profile.fileKindIcon
 import androidx.compose.ui.graphics.vector.ImageVector
+import android.util.Log
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -106,6 +107,11 @@ fun ChatSearchScreen(chatId: String) {
         }
         // 结果行以 message.id 作为列表 key，宿主返回里若有重复 id 先去重，避免 LazyColumn 崩溃。
         val result = raw?.distinctBy { it.id }
+        Log.i(
+            "Material3Tim",
+            "chatSearch: ui chatId=$chatId keyword=\"$query\" category=${category.key} " +
+                "results=${result?.size ?: -1}",
+        )
         state = when {
             result == null -> ChatSearchUiState.Failed
             result.isEmpty() -> ChatSearchUiState.Empty
