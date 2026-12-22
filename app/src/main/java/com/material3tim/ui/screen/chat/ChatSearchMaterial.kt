@@ -3,6 +3,8 @@ package com.material3tim.ui.screen.chat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -46,8 +48,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -61,6 +65,10 @@ import com.material3tim.ui.component.material.ExpressiveScaffold
 import com.material3tim.ui.component.material.TonalCard
 import com.material3tim.ui.component.material.TopBarBackButton
 import com.material3tim.ui.component.material.expressiveTopAppBarColors
+import com.material3tim.ui.theme.LocalEnableBlur
+import com.material3tim.ui.util.rememberSurfaceBackdrop
+import com.material3tim.ui.util.topBarProgressiveBlur
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 
 /**
  * 查找聊天记录页（Material 3 Expressive 风格）：
@@ -78,115 +86,139 @@ internal fun ChatSearchMaterial(
     onBack: () -> Unit,
     onOpenMessage: (ChatMessage) -> Unit,
 ) {
+    val enableBlur = LocalEnableBlur.current
+    val surface = MaterialTheme.colorScheme.surfaceContainer
+    val backdrop = rememberSurfaceBackdrop(enableBlur, surface)
+    val layoutDirection = LocalLayoutDirection.current
     ExpressiveScaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = stringResource(R.string.chat_search_title),
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                },
-                navigationIcon = {
-                    TopBarBackButton(
-                        onClick = onBack,
-                        contentDescription = stringResource(R.string.chat_detail_back),
-                    )
-                },
-                colors = expressiveTopAppBarColors(),
-                windowInsets = WindowInsets.safeDrawing.only(
-                    WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
-                ),
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .topBarProgressiveBlur(backdrop, surface),
+            ) {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = stringResource(R.string.chat_search_title),
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                    },
+                    navigationIcon = {
+                        TopBarBackButton(
+                            onClick = onBack,
+                            contentDescription = stringResource(R.string.chat_detail_back),
+                        )
+                    },
+                    colors = expressiveTopAppBarColors(
+                        containerColor = if (backdrop != null) Color.Transparent else surface,
+                    ),
+                    windowInsets = WindowInsets.safeDrawing.only(
+                        WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
+                    ),
+                )
+                ChatSearchFieldMaterial(
+                    keyword = keyword,
+                    onKeywordChange = onKeywordChange,
+                )
+                ChatSearchCategoriesMaterial(
+                    selected = category,
+                    onSelect = onCategoryChange,
+                )
+            }
         },
         contentWindowInsets = WindowInsets.safeDrawing.only(
             WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
         ),
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .imePadding(),
+                .then(
+                    if (backdrop != null) {
+                        Modifier
+                            .layerBackdrop(backdrop)
+                            .background(surface)
+                    } else {
+                        Modifier
+                    },
+                ),
         ) {
-            ChatSearchFieldMaterial(
-                keyword = keyword,
-                onKeywordChange = onKeywordChange,
-            )
-            ChatSearchCategoriesMaterial(
-                selected = category,
-                onSelect = onCategoryChange,
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-            ) {
-                when (state) {
-                    ChatSearchUiState.Idle -> {
-                        ChatSearchHintMaterial(stringResource(R.string.chat_search_idle))
-                    }
-
-                    ChatSearchUiState.Loading -> {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            CircularProgressIndicator()
-                        }
-                    }
-
-                    ChatSearchUiState.Empty -> {
-                        ChatSearchHintMaterial(
-                            stringResource(
-                                if (category == ChatSearchCategory.ALL) {
-                                    R.string.chat_search_record_empty
-                                } else {
-                                    R.string.chat_search_category_empty
-                                },
-                            ),
+            if (state is ChatSearchUiState.Results) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .imePadding(),
+                    contentPadding = PaddingValues(
+                        start = innerPadding.calculateStartPadding(layoutDirection) + 16.dp,
+                        end = innerPadding.calculateEndPadding(layoutDirection) + 16.dp,
+                        top = innerPadding.calculateTopPadding() + 4.dp,
+                        bottom = 24.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(state.messages, key = { it.id }) { message ->
+                        ChatSearchResultRowMaterial(
+                            message = message,
+                            onClick = { onOpenMessage(message) },
                         )
                     }
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .imePadding(),
+                ) {
+                    when (state) {
+                        ChatSearchUiState.Idle -> {
+                            ChatSearchHintMaterial(stringResource(R.string.chat_search_idle))
+                        }
 
-                    ChatSearchUiState.Failed -> {
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.chat_search_failed),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ChatSearchUiState.Loading -> {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator()
+                            }
+                        }
+
+                        ChatSearchUiState.Empty -> {
+                            ChatSearchHintMaterial(
+                                stringResource(
+                                    if (category == ChatSearchCategory.ALL) {
+                                        R.string.chat_search_record_empty
+                                    } else {
+                                        R.string.chat_search_category_empty
+                                    },
+                                ),
                             )
-                            TextButton(onClick = onRetry) {
-                                Text(stringResource(R.string.chat_search_retry))
-                            }
                         }
-                    }
 
-                    ChatSearchUiState.HostOnly -> {
-                        ChatSearchHintMaterial(stringResource(R.string.chat_search_host_only))
-                    }
-
-                    is ChatSearchUiState.Results -> {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 4.dp,
-                                bottom = 24.dp,
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            items(state.messages, key = { it.id }) { message ->
-                                ChatSearchResultRowMaterial(
-                                    message = message,
-                                    onClick = { onOpenMessage(message) },
+                        ChatSearchUiState.Failed -> {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.chat_search_failed),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                TextButton(onClick = onRetry) {
+                                    Text(stringResource(R.string.chat_search_retry))
+                                }
                             }
                         }
+
+                        ChatSearchUiState.HostOnly -> {
+                            ChatSearchHintMaterial(stringResource(R.string.chat_search_host_only))
+                        }
+
+                        else -> Unit
                     }
                 }
             }
