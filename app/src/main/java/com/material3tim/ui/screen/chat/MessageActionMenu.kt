@@ -1,5 +1,6 @@
 package com.material3tim.ui.screen.chat
 
+import androidx.compose.runtime.mutableIntStateOf
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context

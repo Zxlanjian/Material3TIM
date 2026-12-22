@@ -1,5 +1,6 @@
 package com.material3tim.ui.screen.profile
 
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import com.material3tim.ui.component.miuix.rememberMiuixScaffoldContentPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
