@@ -5373,7 +5373,7 @@ internal object TimBridge {
             Log.i(
                 TAG,
                 "history: older chat=$chatId cursor=$cursor +${older.size} nextSeq=${state.nextSeq} " +
-                    "firstTs=${older.first().timestampMs} lastTs=${older.last().timestampMs} total=$total",
+                    "firstTs=${older.minOf { it.timeMillis }} lastTs=${older.maxOf { it.timeMillis }} total=$total",
             )
             cachedOlderMessages(chatId, state)
         } catch (t: Throwable) {
