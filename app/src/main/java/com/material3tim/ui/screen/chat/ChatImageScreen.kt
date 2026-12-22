@@ -141,7 +141,8 @@ import top.yukonga.miuix.kmp.blur.BlendColorEntry
 import top.yukonga.miuix.kmp.blur.BlurColors
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.blur.textureBlur
+import top.yukonga.miuix.kmp.blur.ProgressiveBlur
+import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -265,7 +266,8 @@ fun ChatImageScreen(
     val scope = rememberCoroutineScope()
     val uiMode = LocalUiMode.current
     val imageLabel = stringResource(R.string.chat_image_message)
-    var chromeVisible by remember { mutableStateOf(true) }
+    // 默认不显示顶栏：进入详情页先让图片全屏纯净展示，单击图片再唤出（唤出后 3s 自动隐藏）。
+    var chromeVisible by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     val pages = remember(imagePath, chatId, msgId, elementId, gallery) {
         gallery.ifEmpty {
@@ -322,7 +324,8 @@ fun ChatImageScreen(
     LaunchedEffect(pagerState.currentPage) {
         zoomed = false
         resetToken++
-        chromeVisible = true
+        // 翻页保持顶栏隐藏，避免切图时顶栏闪出打断全屏浏览。
+        chromeVisible = false
         menuVisible = false
     }
 
@@ -598,27 +601,39 @@ fun ChatImageScreen(
                         .fillMaxWidth()
                         .then(
                             if (backdrop != null) {
-                                Modifier.textureBlur(
-                                    backdrop = backdrop,
-                                    shape = RectangleShape,
-                                    blurRadius = 25f,
-                                    colors = BlurColors(
-                                        blendColors = listOf(
-                                            BlendColorEntry(color = Color.Black.copy(alpha = 0.42f)),
+                                // 渐进式模糊：顶部强、向下渐弱到清晰，而不是整条均匀模糊；
+                                // 背景是图片，BlurColors 与竖向 scrim 都用黑色保证白色按钮可读。
+                                Modifier
+                                    .progressiveTextureBlur(
+                                        backdrop = backdrop,
+                                        shape = RectangleShape,
+                                        blurRadius = 25f,
+                                        gradient = ProgressiveBlur.Top,
+                                        colors = BlurColors(
+                                            blendColors = listOf(
+                                                BlendColorEntry(color = Color.Black.copy(alpha = 0.35f)),
+                                            ),
+                                        ),
+                                    )
+                                    .background(
+                                        Brush.verticalGradient(
+                                            0f to Color.Black.copy(alpha = 0.42f),
+                                            0.55f to Color.Black.copy(alpha = 0.20f),
+                                            1f to Color.Transparent,
+                                        ),
+                                    )
+                            } else {
+                                // 关闭模糊或设备不支持 runtime shader：回退纯黑渐变条，不做模糊。
+                                Modifier.background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.Black.copy(alpha = 0.62f),
+                                            Color.Black.copy(alpha = 0.30f),
+                                            Color.Transparent,
                                         ),
                                     ),
                                 )
-                            } else {
-                                Modifier
                             },
-                        )
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.Black.copy(alpha = if (backdrop != null) 0.30f else 0.62f),
-                                    Color.Transparent,
-                                ),
-                            ),
                         )
                         .statusBarsPadding()
                         .padding(top = with(density) { topBarExtraTopPx.toDp() })
