@@ -103,6 +103,7 @@
     <string name="chat_recall_failed">撤回失败（超过时限或没有权限）</string>
     <string name="chat_recall_unsupported">无法撤回</string>
     <string name="chat_recall_reedit_unsupported">该消息暂不支持重新编辑</string>
+    <string name="chat_self_recall_reedit_tip">您撤回了一条消息，点击重新编辑</string>
     <!-- ========== 群聊 @ 成员 ========== -->
     <string name="chat_at_pick_title">选择提醒的人</string>
     <string name="chat_at_all">全体成员</string>
