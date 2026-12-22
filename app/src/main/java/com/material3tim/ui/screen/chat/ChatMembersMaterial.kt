@@ -37,6 +37,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -59,6 +60,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -73,6 +75,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,6 +98,8 @@ import com.material3tim.ui.component.material.SegmentedItem
 import com.material3tim.ui.component.material.SegmentedListItem
 import com.material3tim.ui.component.material.TopBarBackButton
 import com.material3tim.ui.component.material.expressiveTopAppBarColors
+import com.material3tim.ui.screen.contacts.ContactsIndexBar
+import com.material3tim.ui.screen.contacts.IndexBarReservedEnd
 
 /**
  * 群成员列表页（Material 3 Expressive）：首字母分组 + SegmentedListItem，
@@ -195,7 +200,7 @@ internal fun ChatMembersMaterial(
     val snackbarHostState = remember { SnackbarHostState() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val filtered = remember(members, searchText) { filterMembers(members, searchText) }
-    val groups = groupMembersByLetter(filtered)
+    val groups = remember(filtered) { groupMembersByLetter(filtered) }
     // 群主 & 管理（群主最顶、管理员其后）；下方字母分组仍会包含这些人（重复出现）。
     val privilegedMembers = remember(members) {
         members.filter { it.isOwner } + members.filter { it.isAdmin && !it.isOwner }
@@ -262,6 +267,7 @@ internal fun ChatMembersMaterial(
             loading = loading,
             memberCount = members.size,
             privilegedMembers = privilegedMembers,
+            showIndexBar = true,
             role = role,
             menuMemberKey = menuMember?.let { memberKey(it) },
             onMemberLongPress = onMemberLongPress,
@@ -361,6 +367,7 @@ private fun MemberListMaterial(
     modifier: Modifier = Modifier,
     memberCount: Int = 0,
     privilegedMembers: List<ChatMember> = emptyList(),
+    showIndexBar: Boolean = false,
 ) {
     if (loading && groups.isEmpty()) {
         Box(
@@ -376,70 +383,146 @@ private fun MemberListMaterial(
         }
         return
     }
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-        contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = 0.dp,
-            bottom = 16.dp + bottomPadding,
-        ),
-    ) {
-        if (privilegedMembers.isNotEmpty()) {
-            item(key = "privileged_group") {
-                SegmentedColumn(title = stringResource(R.string.chat_members_owner_admin)) {
-                    privilegedMembers.forEach { member ->
-                        item(key = "privileged_${memberKey(member)}") {
-                            ChatMemberRowMaterial(
-                                member = member,
-                                onClick = { onMemberClick(member) },
-                                showRoleBadge = true,
-                                canManage = canOperateMember(role, member),
-                                canSetAdmin = canSetMemberAdmin(role, member),
-                                menuVisible = menuMemberKey == memberKey(member),
-                                onLongPress = { onMemberLongPress(member) },
-                                onDismissMenu = onDismissMenu,
-                                onMenuAction = { action -> onMemberMenuAction(member, action) },
-                            )
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    // 列表槽位与 LazyColumn 实际 item 顺序一一对应，用于索引条定位与当前字母高亮。
+    // 群主/管理员整组只占一个 LazyColumn item（内部 SegmentedColumn 非懒加载），不按成员数展开。
+    val indexSlots = remember(groups, privilegedMembers, memberCount) {
+        buildList {
+            if (privilegedMembers.isNotEmpty()) {
+                add("privileged_group")
+            }
+            if (memberCount > 0) {
+                add("member_count")
+            }
+            groups.forEach { (letter, groupMembers) ->
+                add("letter_$letter")
+                repeat(groupMembers.size) { i -> add("member_${letter}_$i") }
+            }
+        }
+    }
+    val letterSlots = remember(indexSlots) {
+        indexSlots.mapIndexedNotNull { index, key ->
+            when {
+                key == "privileged_group" -> index to null
+                key.startsWith("letter_") -> index to key.removePrefix("letter_").first()
+                else -> null
+            }
+        }
+    }
+    val activeEntry by remember(listState, letterSlots) {
+        derivedStateOf {
+            val first = listState.firstVisibleItemIndex
+            letterSlots.lastOrNull { it.first <= first }?.second
+        }
+    }
+    // 索引条拖动会高频回调：取消上一个滚动协程，拖动即时定位、点击平滑滚动，避免动画叠加。
+    val indexScrollJob = remember { mutableStateOf<Job?>(null) }
+    val onSelectIndex: (Char?, Boolean) -> Unit = { entry, animate ->
+        val target = if (entry == null) {
+            indexSlots.indexOf("privileged_group").takeIf { it >= 0 } ?: 0
+        } else {
+            indexSlots.indexOf("letter_$entry").takeIf { it >= 0 } ?: 0
+        }
+        indexScrollJob.value?.cancel()
+        indexScrollJob.value = scope.launch {
+            if (animate) listState.animateScrollToItem(target) else listState.scrollToItem(target)
+        }
+    }
+    val indexLetters = remember(groups) { groups.map { it.first } }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = if (showIndexBar) IndexBarReservedEnd else 16.dp,
+                top = 0.dp,
+                bottom = 16.dp + bottomPadding,
+            ),
+        ) {
+            if (privilegedMembers.isNotEmpty()) {
+                item(key = "privileged_group") {
+                    SegmentedColumn(title = stringResource(R.string.chat_members_owner_admin)) {
+                        privilegedMembers.forEach { member ->
+                            item(key = "privileged_${memberKey(member)}") {
+                                ChatMemberRowMaterial(
+                                    member = member,
+                                    onClick = { onMemberClick(member) },
+                                    showRoleBadge = true,
+                                    canManage = canOperateMember(role, member),
+                                    canSetAdmin = canSetMemberAdmin(role, member),
+                                    menuVisible = menuMemberKey == memberKey(member),
+                                    onLongPress = { onMemberLongPress(member) },
+                                    onDismissMenu = onDismissMenu,
+                                    onMenuAction = { action -> onMemberMenuAction(member, action) },
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
-        if (memberCount > 0) {
-            item(key = "member_count") {
-                Text(
-                    text = stringResource(R.string.chat_members_total, memberCount),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 8.dp, top = 4.dp, bottom = 2.dp),
-                )
-            }
-        }
-        groups.forEach { (letter, groupMembers) ->
-            item(key = "letter_$letter") {
-                Text(
-                    text = letter.toString(),
-                    style = MaterialTheme.typography.titleSmallEmphasized,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp),
-                )
-            }
-            itemsIndexed(groupMembers, key = { _, member -> memberKey(member) }) { index, member ->
-                SegmentedItem(index = index, count = groupMembers.size) {
-                    ChatMemberRowMaterial(
-                        member = member,
-                        onClick = { onMemberClick(member) },
-                        canManage = canOperateMember(role, member),
-                        canSetAdmin = canSetMemberAdmin(role, member),
-                        menuVisible = menuMemberKey == memberKey(member),
-                        onLongPress = { onMemberLongPress(member) },
-                        onDismissMenu = onDismissMenu,
-                        onMenuAction = { action -> onMemberMenuAction(member, action) },
+            if (memberCount > 0) {
+                item(key = "member_count") {
+                    Text(
+                        text = stringResource(R.string.chat_members_total, memberCount),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 8.dp, top = 4.dp, bottom = 2.dp),
                     )
                 }
             }
+            groups.forEach { (letter, groupMembers) ->
+                item(key = "letter_$letter") {
+                    Text(
+                        text = letter.toString(),
+                        style = MaterialTheme.typography.titleSmallEmphasized,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp),
+                    )
+                }
+                itemsIndexed(groupMembers, key = { _, member -> memberKey(member) }) { index, member ->
+                    SegmentedItem(index = index, count = groupMembers.size) {
+                        ChatMemberRowMaterial(
+                            member = member,
+                            onClick = { onMemberClick(member) },
+                            canManage = canOperateMember(role, member),
+                            canSetAdmin = canSetMemberAdmin(role, member),
+                            menuVisible = menuMemberKey == memberKey(member),
+                            onLongPress = { onMemberLongPress(member) },
+                            onDismissMenu = onDismissMenu,
+                            onMenuAction = { action -> onMemberMenuAction(member, action) },
+                        )
+                    }
+                }
+            }
+        }
+        if (showIndexBar && indexLetters.isNotEmpty()) {
+            ContactsIndexBar(
+                letters = indexLetters,
+                active = { activeEntry },
+                activeColor = MaterialTheme.colorScheme.primary,
+                inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                textStyle = MaterialTheme.typography.labelSmall,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 2.dp),
+                topIcon = { color, iconSize ->
+                    Icon(
+                        imageVector = Icons.Filled.ManageAccounts,
+                        contentDescription = null,
+                        tint = color,
+                        modifier = Modifier.size(iconSize),
+                    )
+                },
+                onSelect = onSelectIndex,
+                bubbleContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                bubbleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                bubbleShape = CircleShape,
+                bubbleElevation = 6.dp,
+            )
         }
     }
 }

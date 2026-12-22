@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
@@ -80,6 +81,7 @@ import com.material3tim.ui.navigation3.LocalNavigator
 import com.material3tim.ui.navigation3.Route
 import com.material3tim.ui.theme.LocalEnableBlur
 import com.material3tim.ui.theme.LocalTopAppBarStyle
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.DropdownEntry
@@ -243,14 +245,20 @@ fun ContactsPagerMiuix(
             letterSlots.lastOrNull { it.first <= first }?.second
         }
     }
-    val onSelectIndex: (Char?) -> Unit = { entry ->
+    // 索引条拖动会高频回调：取消上一个滚动协程，拖动即时定位、点击平滑滚动，避免动画叠加。
+    val indexScrollJob = remember { mutableStateOf<Job?>(null) }
+    val onSelectIndex: (Char?, Boolean) -> Unit = { entry, animate ->
         val target = if (entry == null) {
             slots.indexOf("pinned_header").takeIf { it >= 0 } ?: 0
         } else {
             slots.indexOf("letter_$entry").takeIf { it >= 0 } ?: 0
         }
-        scope.launch { lazyListState.animateScrollToItem(target) }
+        indexScrollJob.value?.cancel()
+        indexScrollJob.value = scope.launch {
+            if (animate) lazyListState.animateScrollToItem(target) else lazyListState.scrollToItem(target)
+        }
     }
+    val indexLetters = remember(groups) { groups.map { it.first } }
     val showPinToast: (ContactItem) -> Unit = { contact ->
         val willPin = contact.id !in pinnedIds
         onTogglePin(contact)
@@ -404,7 +412,8 @@ fun ContactsPagerMiuix(
                     contentPadding = PaddingValues(
                         top = innerPadding.calculateTopPadding() + 6.dp,
                         start = innerPadding.calculateStartPadding(layoutDirection),
-                        end = innerPadding.calculateEndPadding(layoutDirection),
+                        // groupedCardItems / 快捷入口卡片自带 12dp 外边距，这里补足到 IndexBarReservedEnd 给索引条让位。
+                        end = innerPadding.calculateEndPadding(layoutDirection) + IndexBarReservedEnd - 12.dp,
                     ),
                     overscrollEffect = null,
                 ) {
@@ -540,23 +549,27 @@ fun ContactsPagerMiuix(
                     }
                 }
                 ContactsIndexBar(
-                    letters = groups.map { it.first },
-                    active = activeEntry,
+                    letters = indexLetters,
+                    active = { activeEntry },
                     activeColor = colorScheme.primary,
                     inactiveColor = colorScheme.onSurfaceVariantSummary,
                     textStyle = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(end = 2.dp),
-                    heartIcon = { color ->
+                    topIcon = { color, iconSize ->
                         Icon(
                             imageVector = MiuixIcons.Symbol.MiuixFavorites.toImageVector(),
                             contentDescription = stringResource(R.string.contacts_special_care),
                             tint = color,
-                            modifier = Modifier.size(14.dp),
+                            modifier = Modifier.size(iconSize),
                         )
                     },
                     onSelect = onSelectIndex,
+                    bubbleContainerColor = colorScheme.primaryContainer,
+                    bubbleContentColor = colorScheme.onPrimaryContainer,
+                    bubbleShape = RoundedCornerShape(18.dp),
+                    bubbleElevation = 2.dp,
                 )
             }
         }
