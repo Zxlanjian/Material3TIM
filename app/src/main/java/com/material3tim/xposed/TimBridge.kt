@@ -3071,6 +3071,23 @@ internal object TimBridge {
             if (method.name == "onResult") {
                 // 头像批量下载完成：并入统一 LiveChats 去抖刷新，避免每个头像一个 Thread+刷新。
                 scheduleLiveChatsRefresh()
+                // 「我的」页自己的头像：下载完成后重新读取资料并刷新 LiveProfile（头像路径由不可用变可用）。
+                val isSelfAvatar = (!uid.isNullOrBlank() && uid == myUid) || (uin != 0L && uin == myUin?.toLongOrNull())
+                if (isSelfAvatar) {
+                    Thread {
+                        runCatching {
+                            selfAvatarPathCache = null
+                            val profile = loadSelfProfile() ?: return@runCatching
+                            val currentUin = myUin
+                            if (currentUin.isNullOrBlank() || profile.timId == currentUin) {
+                                com.material3tim.data.repository.LiveProfile.update(profile)
+                                Log.i(TAG, "profile: self avatar ready, LiveProfile updated avatar=${profile.avatarPath?.take(120)}")
+                            }
+                        }.onFailure {
+                            Log.w(TAG, "profile: refresh after self avatar failed: ${it.javaClass.simpleName} ${it.message}")
+                        }
+                    }.start()
+                }
             }
             defaultValueFor(method.returnType)
         }
@@ -3240,11 +3257,23 @@ internal object TimBridge {
         return path
     }
 
-    private fun selfAvatarPath(big: Boolean = false): String? =
-        selfAvatarPathCache ?: avatarPath(myUid, big)
-            ?.also { selfAvatarPathCache = it }
-            ?: legacyAvatarPath(1, myUin?.toLongOrNull() ?: 0L)?.also { selfAvatarPathCache = it }
-            ?: legacyHashHeadPath(myUin?.toLongOrNull() ?: 0L, false)?.also { selfAvatarPathCache = it }
+    private fun selfAvatarPath(big: Boolean = false): String? {
+        val cached = selfAvatarPathCache
+        if (cached != null && pathUsable(cached)) return cached
+        val uinLong = myUin?.toLongOrNull() ?: 0L
+        val path = avatarPath(myUid, big)
+            ?: kernelAvatarPathByUin(uinLong)
+            ?: legacyAvatarPath(1, uinLong)
+            ?: legacyHashHeadPath(uinLong, false)
+        // 与 userAvatarPath 一致：文件尚不存在时不缓存死路径，并主动请求下载；下载完成后刷新 LiveProfile。
+        if (path != null && pathUsable(path)) {
+            selfAvatarPathCache = path
+            return path
+        }
+        if (pathUsable(cached)) return cached
+        requestAvatarDownload(myUid, uinLong)
+        return path ?: cached
+    }
 
     /** 群成员/好友头像：Kernel(uid) → legacy(uin) → uid 映射 uin。 */
     private fun memberAvatarPath(uid: String?, uin: Long): String? {
@@ -5196,7 +5225,10 @@ internal object TimBridge {
             val runtimeNick = runCatching {
                 runtime.javaClass.getMethod("getCurrentNickname").invoke(runtime) as? String
             }.getOrNull()
-            val uin = myUin ?: ""
+            // myUin 可能早期为空：直接从 runtime 读取当前账号 uin 兜底，避免 TIM 号显示为空。
+            val uin = myUin ?: runCatching {
+                runtime.javaClass.getMethod("getCurrentUin").invoke(runtime) as? String
+            }.getOrNull()?.takeIf { it.isNotBlank() } ?: ""
             val selfUid = myUid.orEmpty()
             // 内核资料：core.nick/remark + base.longNick/phone/email/qid/sex/age（取不到保持空/0）。
             var coreNick: String? = null
@@ -5242,12 +5274,18 @@ internal object TimBridge {
                 uin,
                 selfUid,
             )
+            val selfAvatar = selfAvatarPath(big = false)
+            Log.i(
+                TAG,
+                "profile: loadSelfProfile name=$nickname timId=$uin avatar=${selfAvatar?.take(120)} " +
+                    "exists=${selfAvatar?.let { java.io.File(it).isFile } ?: false}",
+            )
             UserProfile(
                 name = nickname,
                 timId = uin,
                 signature = longNick,
                 avatarSeed = ((uin.toLongOrNull() ?: 0L).toInt() and 0x7fffffff),
-                avatarPath = selfAvatarPath(big = false),
+                avatarPath = selfAvatar,
                 remark = coreRemark.orEmpty(),
                 phone = phone,
                 email = email,

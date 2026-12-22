@@ -205,11 +205,13 @@ private fun ProfileHeaderMaterial(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = stringResource(R.string.profile_account_id, profile.timId),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (profile.timId.isNotBlank()) {
+                        Text(
+                            text = stringResource(R.string.profile_account_id, profile.timId),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(12.dp))

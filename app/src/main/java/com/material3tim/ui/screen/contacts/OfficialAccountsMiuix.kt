@@ -1,5 +1,7 @@
 package com.material3tim.ui.screen.contacts
 
+import com.material3tim.ui.component.miuix.rememberMiuixScaffoldContentPadding
+
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -107,7 +109,7 @@ fun OfficialAccountsMiuix(onBack: () -> Unit) {
                             Modifier
                         },
                     ),
-                contentPadding = innerPadding,
+                contentPadding = rememberMiuixScaffoldContentPadding(innerPadding),
                 overscrollEffect = null,
             ) {
                 item(key = "top_spacer") {

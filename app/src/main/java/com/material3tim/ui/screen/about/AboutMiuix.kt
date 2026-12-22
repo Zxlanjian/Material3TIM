@@ -1,5 +1,7 @@
 package com.material3tim.ui.screen.about
 
+import com.material3tim.ui.component.miuix.rememberMiuixScaffoldContentPadding
+
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -106,7 +108,7 @@ fun AboutMiuix(onBack: () -> Unit) {
                             Modifier
                         },
                     ),
-                contentPadding = innerPadding,
+                contentPadding = rememberMiuixScaffoldContentPadding(innerPadding),
                 overscrollEffect = null,
             ) {
                 item(key = "header") {

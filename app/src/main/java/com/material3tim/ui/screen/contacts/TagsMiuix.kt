@@ -1,5 +1,7 @@
 package com.material3tim.ui.screen.contacts
 
+import com.material3tim.ui.component.miuix.rememberMiuixScaffoldContentPadding
+
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -112,7 +114,7 @@ fun TagsMiuix(onBack: () -> Unit) {
                             Modifier
                         },
                     ),
-                contentPadding = innerPadding,
+                contentPadding = rememberMiuixScaffoldContentPadding(innerPadding),
                 overscrollEffect = null,
             ) {
                 // HyperOS4 分组卡片：新建标签入口单独一张 squircle 卡片。

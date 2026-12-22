@@ -1,5 +1,7 @@
 package com.material3tim.ui.screen.colorpalette
 
+import com.material3tim.ui.component.miuix.rememberMiuixScaffoldContentPadding
+
 import android.annotation.SuppressLint
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
@@ -174,7 +176,7 @@ fun ColorPaletteScreenMiuix(
                         .overScrollVertical()
                         .nestedScroll(scrollBehavior.nestedScrollConnection)
                         .padding(horizontal = 12.dp),
-                    contentPadding = innerPadding,
+                    contentPadding = rememberMiuixScaffoldContentPadding(innerPadding),
                     overscrollEffect = null,
                 ) {
                     item {

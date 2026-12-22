@@ -1,5 +1,7 @@
 package com.material3tim.ui.screen.profile
 
+import com.material3tim.ui.component.miuix.rememberMiuixScaffoldContentPadding
+
 import android.content.Context
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
@@ -229,7 +231,7 @@ private fun SupportDevelopmentMiuix() {
                         },
                     )
                     .padding(horizontal = 12.dp),
-                contentPadding = innerPadding,
+                contentPadding = rememberMiuixScaffoldContentPadding(innerPadding),
                 overscrollEffect = null,
             ) {
                 groupedCardItems(
