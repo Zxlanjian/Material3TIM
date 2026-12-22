@@ -12,12 +12,16 @@ import androidx.compose.ui.res.stringResource
 import com.material3tim.R
 import com.material3tim.data.model.ChatMessage
 import com.material3tim.data.model.ChatMessageType
+import com.material3tim.data.model.FileKind
 import com.material3tim.data.source.AppDataSources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import com.material3tim.ui.LocalUiMode
 import com.material3tim.ui.UiMode
 import com.material3tim.ui.navigation3.LocalNavigator
 import com.material3tim.ui.navigation3.Route
+import com.material3tim.ui.screen.profile.fileKindIcon
+import androidx.compose.ui.graphics.vector.ImageVector
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -113,12 +117,18 @@ fun ChatSearchScreen(chatId: String) {
     val onKeywordChange: (String) -> Unit = { keyword = it }
     val onCategoryChange: (ChatSearchCategory) -> Unit = { category = it }
     val onRetry: () -> Unit = { retryTick += 1 }
-    // 点击结果：进聊天详情页，用 jumpToSeq 定位到该条消息（定位由 ChatDetailScreen 实现）。
+    // 点击结果：进聊天详情页，用 jumpToSeq + jumpToMsgId 定位到该条消息（定位由 ChatDetailScreen 实现）。
     val keyboardController = LocalSoftwareKeyboardController.current
     val onOpenMessage: (ChatMessage) -> Unit = { message ->
         // 先收起搜索键盘，避免进入聊天页后 IME 还挡着消息列表。
         keyboardController?.hide()
-        navigator.push(Route.ChatDetail(chatId = chatId, jumpToSeq = message.seq, jumpToMsgId = 0L))
+        navigator.push(
+            Route.ChatDetail(
+                chatId = chatId,
+                jumpToSeq = message.seq,
+                jumpToMsgId = message.msgId,
+            ),
+        )
     }
     when (LocalUiMode.current) {
         UiMode.Miuix -> ChatSearchMiuix(
@@ -169,3 +179,66 @@ internal fun chatSearchMessagePreview(message: ChatMessage): String {
 internal fun chatSearchSenderName(message: ChatMessage): String = message.senderName.ifBlank {
     if (message.isMe) stringResource(R.string.chat_sender_me) else stringResource(R.string.chat_search_unknown_sender)
 }
+
+/** 文件消息的显示文件名：FILE 消息的 content 即 FileElement.getFileName，空值时兜底「[文件]」。 */
+@Composable
+internal fun chatSearchFileName(message: ChatMessage): String {
+    val name = message.content.trim()
+    return name.ifEmpty { stringResource(R.string.chat_file_message) }
+}
+
+/** 文件扩展名（小写、最多 8 位字母数字；无扩展名返回空串）。 */
+internal fun chatSearchFileExtension(fileName: String): String {
+    val name = fileName.trim()
+    val dot = name.lastIndexOf('.')
+    if (dot <= 0 || dot >= name.lastIndex) return ""
+    val ext = name.substring(dot + 1).lowercase()
+    return if (ext.length <= 8 && ext.all { it.isLetterOrDigit() }) ext else ""
+}
+
+/** 文件名 → 文件类型（按扩展名归类，复用「我的文件」的图标与配色分类）。 */
+internal fun chatSearchFileKind(fileName: String): FileKind = when (chatSearchFileExtension(fileName)) {
+    "pdf" -> FileKind.PDF
+    "zip", "rar", "7z", "tar", "gz" -> FileKind.ZIP
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "heic" -> FileKind.IMAGE
+    "mp4", "mov", "mkv", "avi", "webm", "3gp", "ts" -> FileKind.VIDEO
+    "apk" -> FileKind.APK
+    "doc", "docx", "wps", "txt", "md",
+    "xls", "xlsx", "csv", "et",
+    "ppt", "pptx", "dps" -> FileKind.DOC
+    "mp3", "wav", "flac", "aac", "ogg", "m4a", "amr", "silk" -> FileKind.MUSIC
+    else -> FileKind.OTHER
+}
+
+/** 文件图标：按扩展名映射，复用「我的文件」的 fileKindIcon。 */
+internal fun chatSearchFileIcon(fileName: String): ImageVector =
+    fileKindIcon(chatSearchFileKind(fileName))
+
+/**
+ * 文件大小文本：宿主已格式化为 "8.6 MB" 的原样展示；
+ * 如果数据只给纯字节数字，则统一转成 B/KB/MB/GB。
+ */
+internal fun chatSearchFileSizeText(raw: String): String {
+    val text = raw.trim()
+    if (text.isEmpty()) return ""
+    val bytes = text.toLongOrNull() ?: return text
+    if (bytes <= 0L) return ""
+    val kb = 1024.0
+    val mb = kb * 1024
+    val gb = mb * 1024
+    return when {
+        bytes >= gb -> String.format(Locale.getDefault(), "%.1f GB", bytes / gb)
+        bytes >= mb -> String.format(Locale.getDefault(), "%.1f MB", bytes / mb)
+        bytes >= kb -> String.format(Locale.getDefault(), "%.1f KB", bytes / kb)
+        else -> "$bytes B"
+    }
+}
+
+/** 文件预览副标题：大小 · 扩展名；空项自动省略，两者都空返回空串。 */
+internal fun chatSearchFileMeta(fileName: String, rawSize: String): String = buildList {
+    chatSearchFileSizeText(rawSize).takeIf { it.isNotBlank() }?.let(::add)
+    chatSearchFileExtension(fileName)
+        .uppercase(Locale.getDefault())
+        .takeIf { it.isNotBlank() }
+        ?.let(::add)
+}.joinToString(" · ")

@@ -1,5 +1,6 @@
 package com.material3tim.ui.screen.chat
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
@@ -53,6 +55,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.material3tim.R
 import com.material3tim.data.model.ChatMessage
+import com.material3tim.data.model.ChatMessageType
+import com.material3tim.data.model.FileKind
 import com.material3tim.ui.component.material.ExpressiveScaffold
 import com.material3tim.ui.component.material.TonalCard
 import com.material3tim.ui.component.material.TopBarBackButton
@@ -330,13 +334,84 @@ private fun ChatSearchResultRowMaterial(
                 }
             }
             Spacer(Modifier.height(4.dp))
+            if (message.type == ChatMessageType.FILE) {
+                ChatSearchFilePreviewMaterial(message)
+            } else {
+                Text(
+                    text = chatSearchMessagePreview(message),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/** 文件搜索结果预览：按扩展名取图标/配色，显示文件名（省略）与大小 · 扩展名。 */
+@Composable
+private fun ChatSearchFilePreviewMaterial(message: ChatMessage) {
+    val colorScheme = MaterialTheme.colorScheme
+    val fileName = chatSearchFileName(message)
+    val kind = chatSearchFileKind(fileName)
+    val container = when (kind) {
+        FileKind.DOC -> colorScheme.primaryContainer
+        FileKind.PDF -> colorScheme.errorContainer
+        FileKind.IMAGE -> colorScheme.tertiaryContainer
+        FileKind.VIDEO -> colorScheme.secondaryContainer
+        FileKind.ZIP -> colorScheme.surfaceContainerHighest
+        FileKind.APK -> colorScheme.primaryContainer
+        FileKind.MUSIC -> colorScheme.secondaryContainer
+        FileKind.OTHER -> colorScheme.surfaceContainerHighest
+    }
+    val content = when (kind) {
+        FileKind.DOC -> colorScheme.onPrimaryContainer
+        FileKind.PDF -> colorScheme.onErrorContainer
+        FileKind.IMAGE -> colorScheme.onTertiaryContainer
+        FileKind.VIDEO -> colorScheme.onSecondaryContainer
+        FileKind.ZIP -> colorScheme.onSurfaceVariant
+        FileKind.APK -> colorScheme.onPrimaryContainer
+        FileKind.MUSIC -> colorScheme.onSecondaryContainer
+        FileKind.OTHER -> colorScheme.onSurfaceVariant
+    }
+    val meta = chatSearchFileMeta(fileName, message.fileSize)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(container),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = chatSearchFileIcon(fileName),
+                contentDescription = null,
+                tint = content,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = chatSearchMessagePreview(message),
+                text = fileName,
                 style = MaterialTheme.typography.bodyMedium,
                 color = colorScheme.onSurface,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (meta.isNotEmpty()) {
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -38,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
@@ -54,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.material3tim.R
 import com.material3tim.data.model.ChatMessage
+import com.material3tim.data.model.ChatMessageType
+import com.material3tim.data.model.FileKind
 import com.material3tim.ui.component.miuix.glass.LocalPageBackdrop
 import com.material3tim.ui.component.miuix.glass.rememberPageBackdrop
 import com.material3tim.ui.component.miuix.hyper.HyperTopAppBar
@@ -398,13 +402,84 @@ private fun ChatSearchResultRowMiuix(
                 }
             }
             Spacer(Modifier.height(4.dp))
+            if (message.type == ChatMessageType.FILE) {
+                ChatSearchFilePreviewMiuix(message)
+            } else {
+                Text(
+                    text = chatSearchMessagePreview(message),
+                    fontSize = 14.sp,
+                    color = colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/** 文件搜索结果预览（Miuix）：按扩展名取图标/配色，显示文件名（省略）与大小 · 扩展名。 */
+@Composable
+private fun ChatSearchFilePreviewMiuix(message: ChatMessage) {
+    val fileName = chatSearchFileName(message)
+    val kind = chatSearchFileKind(fileName)
+    val container = when (kind) {
+        FileKind.DOC -> colorScheme.primaryContainer
+        FileKind.PDF -> colorScheme.errorContainer
+        FileKind.IMAGE -> colorScheme.secondaryContainer
+        FileKind.VIDEO -> colorScheme.primaryContainer
+        FileKind.ZIP -> colorScheme.surfaceContainerHigh
+        FileKind.APK -> colorScheme.secondaryContainer
+        FileKind.MUSIC -> colorScheme.primaryContainer
+        FileKind.OTHER -> colorScheme.surfaceContainerHigh
+    }
+    val content = when (kind) {
+        FileKind.DOC -> colorScheme.onPrimaryContainer
+        FileKind.PDF -> colorScheme.onErrorContainer
+        FileKind.IMAGE -> colorScheme.onSecondaryContainer
+        FileKind.VIDEO -> colorScheme.onPrimaryContainer
+        FileKind.ZIP -> colorScheme.onSurfaceContainerHigh
+        FileKind.APK -> colorScheme.onSecondaryContainer
+        FileKind.MUSIC -> colorScheme.onPrimaryContainer
+        FileKind.OTHER -> colorScheme.onSurfaceContainerHigh
+    }
+    val meta = chatSearchFileMeta(fileName, message.fileSize)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(container),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = chatSearchFileIcon(fileName),
+                contentDescription = null,
+                tint = content,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = chatSearchMessagePreview(message),
+                text = fileName,
                 fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
                 color = colorScheme.onSurface,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (meta.isNotEmpty()) {
+                Text(
+                    text = meta,
+                    fontSize = 11.sp,
+                    color = colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
