@@ -50,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -75,6 +76,8 @@ fun SearchAppBar(
     onSearchClick: (() -> Unit)? = null,
     /** true：顶栏固定为收起态（首页三页使用），不随滑动展开大标题。 */
     alwaysCollapsedTopBar: Boolean = false,
+    /** 顶栏容器底色：做渐进模糊顶栏的页面传 Color.Transparent，由外层模糊带绘制背景。 */
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -186,7 +189,7 @@ fun SearchAppBar(
         }
     }
 
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+    Surface(color = containerColor) {
         Column(
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -198,7 +201,7 @@ fun SearchAppBar(
                             title()
                         }
                     },
-                    colors = expressiveTopAppBarColors(),
+                    colors = expressiveTopAppBarColors(containerColor = containerColor),
                     navigationIcon = { if (navigationIcon != null) navigationIcon() },
                     actions = { if (actions != null) actions() },
                     windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
@@ -206,7 +209,7 @@ fun SearchAppBar(
             } else {
                 LargeFlexibleTopAppBar(
                     title = title,
-                    colors = expressiveTopAppBarColors(),
+                    colors = expressiveTopAppBarColors(containerColor = containerColor),
                     navigationIcon = { if (navigationIcon != null) navigationIcon() },
                     actions = { if (actions != null) actions() },
                     windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),

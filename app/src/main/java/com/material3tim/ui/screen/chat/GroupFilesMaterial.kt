@@ -1,8 +1,11 @@
 package com.material3tim.ui.screen.chat
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -55,9 +58,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.material3tim.R
 import com.material3tim.data.model.GroupFileEntry
@@ -70,6 +76,10 @@ import com.material3tim.ui.component.material.SegmentedColumn
 import com.material3tim.ui.component.material.SegmentedListItem
 import com.material3tim.ui.component.material.TopBarBackButton
 import com.material3tim.ui.component.material.expressiveTopAppBarColors
+import com.material3tim.ui.theme.LocalEnableBlur
+import com.material3tim.ui.util.rememberSurfaceBackdrop
+import com.material3tim.ui.util.topBarProgressiveBlur
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 
 /**
  * 群文件页（Material 3 Expressive）：目录浏览 + 下载进度 + 管理模式（上传/新建/重命名/移动/删除）。
@@ -83,81 +93,93 @@ internal fun GroupFilesMaterial(
     onOpenFolder: (GroupFileEntry) -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    val enableBlur = LocalEnableBlur.current
+    val surface = MaterialTheme.colorScheme.surfaceContainer
+    val backdrop = rememberSurfaceBackdrop(enableBlur, surface)
+    val layoutDirection = LocalLayoutDirection.current
     ExpressiveScaffold(
         topBar = {
-            // 与首页消息列表完全同款：SearchAppBar（标题 + 胶囊搜索栏 + 展开搜索层）。
-            SearchAppBar(
-                title = {
-                    Text(
-                        text = stringResource(R.string.group_files_title),
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                },
-                searchText = state.searchQuery,
-                onSearchTextChange = state::updateSearchQuery,
-                onClearClick = { state.updateSearchQuery("") },
-                snackbarHostState = snackbarHostState,
-                navigationIcon = {
-                    TopBarBackButton(
-                        onClick = onBack,
-                        contentDescription = stringResource(R.string.chat_detail_back),
-                    )
-                },
-                actions = {
-                    IconButton(onClick = onRefresh) {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = stringResource(R.string.group_files_refresh),
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .topBarProgressiveBlur(backdrop, surface),
+            ) {
+                // 与首页消息列表完全同款：SearchAppBar（标题 + 胶囊搜索栏 + 展开搜索层）。
+                SearchAppBar(
+                    title = {
+                        Text(
+                            text = stringResource(R.string.group_files_title),
+                            style = MaterialTheme.typography.titleLarge,
                         )
-                    }
-                    if (state.canManage) {
-                        if (state.manageMode) {
-                            IconButton(onClick = onPickUpload) {
-                                Icon(
-                                    imageVector = Icons.Filled.UploadFile,
-                                    contentDescription = stringResource(R.string.group_files_upload),
-                                )
-                            }
-                            IconButton(onClick = state::showCreateFolder) {
-                                Icon(
-                                    imageVector = Icons.Filled.CreateNewFolder,
-                                    contentDescription = stringResource(R.string.group_files_new_folder),
-                                )
-                            }
-                            IconButton(onClick = state::toggleManageMode) {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = stringResource(R.string.group_files_done),
-                                )
-                            }
-                        } else {
-                            TextButton(onClick = state::toggleManageMode) {
-                                Text(text = stringResource(R.string.group_files_manage))
+                    },
+                    searchText = state.searchQuery,
+                    onSearchTextChange = state::updateSearchQuery,
+                    onClearClick = { state.updateSearchQuery("") },
+                    snackbarHostState = snackbarHostState,
+                    navigationIcon = {
+                        TopBarBackButton(
+                            onClick = onBack,
+                            contentDescription = stringResource(R.string.chat_detail_back),
+                        )
+                    },
+                    actions = {
+                        IconButton(onClick = onRefresh) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = stringResource(R.string.group_files_refresh),
+                            )
+                        }
+                        if (state.canManage) {
+                            if (state.manageMode) {
+                                IconButton(onClick = onPickUpload) {
+                                    Icon(
+                                        imageVector = Icons.Filled.UploadFile,
+                                        contentDescription = stringResource(R.string.group_files_upload),
+                                    )
+                                }
+                                IconButton(onClick = state::showCreateFolder) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CreateNewFolder,
+                                        contentDescription = stringResource(R.string.group_files_new_folder),
+                                    )
+                                }
+                                IconButton(onClick = state::toggleManageMode) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = stringResource(R.string.group_files_done),
+                                    )
+                                }
+                            } else {
+                                TextButton(onClick = state::toggleManageMode) {
+                                    Text(text = stringResource(R.string.group_files_manage))
+                                }
                             }
                         }
-                    }
-                },
-                alwaysCollapsedTopBar = true,
-                defaultContent = { _, _ ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(bottom = 16.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.group_files_search_hint),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    },
+                    alwaysCollapsedTopBar = true,
+                    defaultContent = { _, _ ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(bottom = 16.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.group_files_search_hint),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    searchContent = { bottomPadding, _ ->
+                        GroupFilesSearchContentMaterial(
+                            state = state,
+                            bottomPadding = bottomPadding,
                         )
-                    }
-                },
-                searchContent = { bottomPadding, _ ->
-                    GroupFilesSearchContentMaterial(
-                        state = state,
-                        bottomPadding = bottomPadding,
-                    )
-                },
-            )
+                    },
+                    containerColor = if (backdrop != null) Color.Transparent else surface,
+                )
+                GroupFilesBreadcrumbMaterial(state = state, onBack = onBack)
+            }
         },
         bottomBar = {
             if (state.manageMode) {
@@ -168,92 +190,110 @@ internal fun GroupFilesMaterial(
             WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
         ),
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .then(
+                    if (backdrop != null) {
+                        Modifier
+                            .layerBackdrop(backdrop)
+                            .background(surface)
+                    } else {
+                        Modifier
+                    },
+                ),
         ) {
-            GroupFilesBreadcrumbMaterial(state = state, onBack = onBack)
-            Box(modifier = Modifier.weight(1f)) {
-                when {
-                    !state.sourceAvailable -> GroupFilesEmptyText(
+            when {
+                !state.sourceAvailable -> GroupFilesStatusBoxMaterial(innerPadding.calculateTopPadding()) {
+                    GroupFilesEmptyText(
                         text = stringResource(R.string.group_files_host_only),
                     )
-                    state.loading && state.entries.isEmpty() -> Box(
+                }
+                state.loading && state.entries.isEmpty() -> GroupFilesStatusBoxMaterial(innerPadding.calculateTopPadding()) {
+                    Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center,
                     ) {
                         // M3E Expressive loading（变形状）；之前这里还残留旧的圆形线条 spinner。
                         ContainedLoadingIndicator(modifier = Modifier.size(48.dp))
                     }
-                    state.error != null && state.entries.isEmpty() -> GroupFilesErrorMaterial(
+                }
+                state.error != null && state.entries.isEmpty() -> GroupFilesStatusBoxMaterial(innerPadding.calculateTopPadding()) {
+                    GroupFilesErrorMaterial(
                         message = state.error.orEmpty(),
                         onRetry = onRefresh,
                     )
-                    state.entries.isEmpty() -> GroupFilesEmptyText(
+                }
+                state.entries.isEmpty() -> GroupFilesStatusBoxMaterial(innerPadding.calculateTopPadding()) {
+                    GroupFilesEmptyText(
                         text = stringResource(R.string.group_files_empty),
                     )
-                    else -> LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (state.folders.isNotEmpty()) {
-                            item(key = "section_folders") {
-                                SegmentedColumn(
-                                    title = stringResource(R.string.group_files_section_folders),
-                                ) {
-                                    state.folders.forEach { entry ->
-                                        item(key = "folder_${state.entryKey(entry)}") {
-                                            GroupFilesFolderRowMaterial(
-                                                state = state,
-                                                entry = entry,
-                                                onClick = { onOpenFolder(entry) },
-                                            )
-                                        }
+                }
+                else -> LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = innerPadding.calculateStartPadding(layoutDirection) + 16.dp,
+                        end = innerPadding.calculateEndPadding(layoutDirection) + 16.dp,
+                        top = innerPadding.calculateTopPadding() + 4.dp,
+                        bottom = innerPadding.calculateBottomPadding() + 24.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (state.folders.isNotEmpty()) {
+                        item(key = "section_folders") {
+                            SegmentedColumn(
+                                title = stringResource(R.string.group_files_section_folders),
+                            ) {
+                                state.folders.forEach { entry ->
+                                    item(key = "folder_${state.entryKey(entry)}") {
+                                        GroupFilesFolderRowMaterial(
+                                            state = state,
+                                            entry = entry,
+                                            onClick = { onOpenFolder(entry) },
+                                        )
                                     }
                                 }
                             }
                         }
-                        if (state.files.isNotEmpty()) {
-                            item(key = "section_files") {
-                                SegmentedColumn(
-                                    title = stringResource(R.string.group_files_section_files),
-                                ) {
-                                    state.files.forEach { entry ->
-                                        item(key = "file_${state.entryKey(entry)}") {
-                                            GroupFilesFileRowMaterial(state = state, entry = entry)
-                                        }
+                    }
+                    if (state.files.isNotEmpty()) {
+                        item(key = "section_files") {
+                            SegmentedColumn(
+                                title = stringResource(R.string.group_files_section_files),
+                            ) {
+                                state.files.forEach { entry ->
+                                    item(key = "file_${state.entryKey(entry)}") {
+                                        GroupFilesFileRowMaterial(state = state, entry = entry)
                                     }
                                 }
                             }
                         }
-                        if (!state.isEnd) {
-                            item(key = "load_more") {
-                                LaunchedEffect(state.entries.size) {
-                                    state.loadMore()
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 12.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    if (state.loadingMore) {
-                                        ContainedLoadingIndicator(modifier = Modifier.size(24.dp))
-                                    }
+                    }
+                    if (!state.isEnd) {
+                        item(key = "load_more") {
+                            LaunchedEffect(state.entries.size) {
+                                state.loadMore()
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 12.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (state.loadingMore) {
+                                    ContainedLoadingIndicator(modifier = Modifier.size(24.dp))
                                 }
                             }
                         }
-                        if (state.error != null && state.entries.isNotEmpty()) {
-                            item(key = "load_more_error") {
-                                Text(
-                                    text = state.error.orEmpty(),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.padding(8.dp),
-                                )
-                            }
+                    }
+                    if (state.error != null && state.entries.isNotEmpty()) {
+                        item(key = "load_more_error") {
+                            Text(
+                                text = state.error.orEmpty(),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(8.dp),
+                            )
                         }
                     }
                 }
@@ -261,6 +301,18 @@ internal fun GroupFilesMaterial(
         }
     }
     GroupFilesDialogsMaterial(state = state)
+}
+
+/** 顶栏下方的整页状态占位（加载/空/错误等），不参与列表穿顶栏结构。 */
+@Composable
+private fun GroupFilesStatusBoxMaterial(topPadding: Dp, content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(top = topPadding),
+    ) {
+        content()
+    }
 }
 
 /** 群文件搜索栏：与首页消息列表顶部搜索胶囊同款（圆角 surfaceContainerHighest + 搜索图标）。 */
