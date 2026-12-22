@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.AddReaction
 import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Undo
@@ -62,6 +63,7 @@ import androidx.compose.ui.unit.dp
 internal enum class MessageMenuAction(val label: String, val icon: ImageVector) {
     PLUS_ONE("+1", Icons.Filled.AddReaction),
     COPY("复制", Icons.Filled.ContentCopy),
+    SELECT_TEXT("选择文本", Icons.Filled.TextFields),
     COPY_IMAGE("复制图片", Icons.Filled.ContentCopy),
     FORWARD("转发", Icons.Filled.Share),
     MULTI_SELECT("多选", Icons.Filled.Checklist),
@@ -78,7 +80,7 @@ private const val RECALL_TIME_WINDOW_MS = 120_000L
 /**
  * 按消息状态过滤可见的长按菜单动作（顺序与枚举一致）：
  * - 默认全部可见；
- * - 「复制」仅在有文本正文时可见（无文本的图片/表情/文件等不出现）；
+ * - 「复制」「选择文本」仅在有文本正文时可见（无文本的图片/表情/文件等不出现）；
  * - 「复制图片」仅当消息含可复制的普通图片（图片消息 imagePath，或多元素消息中的普通 IMAGE 片段）时可见；
  * - 「撤回」仅当消息有真实 msgId（非本地乐观消息）且在 2 分钟内可见，且满足其一：
  *   * 自己发的消息（TIM 原生时限内）；
@@ -104,6 +106,7 @@ internal fun visibleMessageMenuActions(
         if (action.name in hiddenActions) return@filter false
         when (action) {
             MessageMenuAction.COPY -> copyableMessageText(message) != null
+            MessageMenuAction.SELECT_TEXT -> copyableMessageText(message) != null
             MessageMenuAction.COPY_IMAGE -> copyableMessageImagePath(message) != null
             MessageMenuAction.RECALL -> recallVisible
             MessageMenuAction.AT_SENDER -> atSenderVisible

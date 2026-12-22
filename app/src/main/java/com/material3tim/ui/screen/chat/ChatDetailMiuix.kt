@@ -99,8 +99,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.contextmenu.builder.item
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
@@ -230,7 +233,11 @@ import top.yukonga.miuix.kmp.anim.folmeSpring
 import top.yukonga.miuix.kmp.basic.FloatingActionButton
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.rememberPullToRefreshState
+import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 import top.yukonga.miuix.kmp.glass.glassPanel
@@ -740,6 +747,8 @@ internal fun ChatDetailMiuix(
         selectedIds = selectedMessageIds,
         onToggle = onToggleSelectMessage,
     )
+    // 长按菜单「选择文本」目标消息：非空时展示可手动框选文本的弹窗。
+    var selectTextMessage by remember(chat.id) { mutableStateOf<ChatMessage?>(null) }
     // @ 成员选择底部 Sheet：自带 overlay，不占聊天页布局。
     LaunchedEffect(atSheetVisible) {
         // 面板打开且成员为空：按需强制加载群成员（带 loading 态，避免空列表）。
@@ -755,6 +764,12 @@ internal fun ChatDetailMiuix(
         loading = atMembersLoading,
         failed = atMembersFailed,
         onRetry = onAtMembersRequested,
+    )
+
+    SelectTextDialogMiuix(
+        message = selectTextMessage,
+        backdrop = backdrop,
+        onDismissRequest = { selectTextMessage = null },
     )
 
     // 气泡/表情/附件长按菜单：LocalGlassMenu 下发给页面内触发方；host 放在页面 Box 末尾，
@@ -782,6 +797,7 @@ internal fun ChatDetailMiuix(
                 onMultiSelect = onEnterSelection,
                 onForward = onForwardMessage,
                 onPlusOne = onPlusOne,
+                onSelectText = { selectTextMessage = it },
             )
             }
         },
@@ -3674,9 +3690,11 @@ private fun handleMessageMenuAction(
     onMultiSelect: (ChatMessage) -> Unit = {},
     onForward: (ChatMessage) -> Unit = {},
     onPlusOne: (ChatMessage) -> Unit = {},
+    onSelectText: (ChatMessage) -> Unit = {},
 ) {
     when (action) {
         MessageMenuAction.COPY -> copyMessageText(context, message)
+        MessageMenuAction.SELECT_TEXT -> onSelectText(message)
         MessageMenuAction.COPY_IMAGE -> copyMessageImageToClipboard(context, message)
         MessageMenuAction.REPLY -> onReply(message)
         MessageMenuAction.RECALL -> onRecall(message)
@@ -3687,6 +3705,74 @@ private fun handleMessageMenuAction(
         // at对方在 LocalMessageMenuAction provider 中单独处理（需聚焦输入框 + 弹键盘）。
         MessageMenuAction.AT_SENDER -> Unit
         MessageMenuAction.ADD_TO_FAVORITE -> Unit
+    }
+}
+
+/**
+ * 长按菜单「选择文本」弹窗（Miuix）：与 M3E 行为一致，玻璃弹窗内长按选字/拖动手柄，
+ * 底部提供关闭与复制全部。
+ */
+@Composable
+private fun SelectTextDialogMiuix(
+    message: ChatMessage?,
+    backdrop: Backdrop?,
+    onDismissRequest: () -> Unit,
+) {
+    val context = LocalContext.current
+    // 关闭动画播放期间 message 已置空，锁存最后一次消息，避免弹窗内容突然清空闪跳。
+    var lastMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    LaunchedEffect(message) {
+        if (message != null) lastMessage = message
+    }
+    val displayMessage = message ?: lastMessage
+    val displayText = displayMessage?.let { copyableMessageText(it) }.orEmpty()
+    GlassDialog(
+        show = message != null,
+        onDismissRequest = onDismissRequest,
+        backdrop = backdrop,
+        title = stringResource(R.string.custom_menu_select_text),
+        summary = stringResource(R.string.custom_select_text_hint),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 300.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            SelectionContainer {
+                Text(
+                    text = displayText,
+                    fontSize = customMessageFontSize(15f),
+                    fontWeight = customMessageFontWeight(),
+                    color = colorScheme.onSurface,
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            GlassDialogButton(
+                onClick = onDismissRequest,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    text = stringResource(R.string.custom_select_text_close),
+                    style = MiuixTheme.textStyles.button,
+                )
+            }
+            GlassDialogButton(
+                onClick = { displayMessage?.let { copyMessageText(context, it) } },
+                modifier = Modifier.weight(1f),
+                role = GlassDialogButtonRole.Primary,
+            ) {
+                Text(
+                    text = stringResource(R.string.custom_select_text_copy_all),
+                    style = MiuixTheme.textStyles.button,
+                )
+            }
+        }
     }
 }
 
