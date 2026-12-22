@@ -1092,6 +1092,8 @@ private fun ChatDetailContent(
 
     // 输入文字 / 当前展开的面板 / 待发送图片在两种 UI 模式之间共享。
     val composer = rememberChatComposerState()
+    // 自带相册选择页（读取 MediaStore 全部分区/全部相册文件夹 + 其他应用入口）是否显示。
+    var showGalleryPicker by remember(chat.id) { mutableStateOf(false) }
     /**
      * 单张图片的复制 + 解码 + 回显发送（suspend 版本，供多选顺序循环直接 await）。
      * copyUriToCache / decodeImageSize 是阻塞 IO/CPU，放 IO 线程；sendPickedMedia 内部要改 Compose 状态，
@@ -1312,16 +1314,6 @@ private fun ChatDetailContent(
         ActivityResultContracts.PickMultipleVisualMedia(MAX_PICK_IMAGES),
     ) { uris -> processPickedUris(uris) }
 
-    // TIM 内置相册（NewPhotoListActivity，PhotoConst.START_ACTIVITY_FOR_RESULT=true 返回本地路径）
-    // 返回的 Intent 交给统一处理（兼容 PHOTO_PATHS 本地路径与 content:// URI）。
-    val systemGalleryLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        if (result.resultCode == android.app.Activity.RESULT_OK) {
-            processPickedUris(extractPickedUris(result.data))
-        }
-    }
-
     val filePickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri -> uri?.let { handlePickedFile(it) } }
@@ -1410,37 +1402,22 @@ private fun ChatDetailContent(
             ChatAttachAction.Photo -> {
                 composer.closePanels()
                 if (chatCustomization.galleryPickerSystemDefault) {
-                    // TIM 内置相册：宿主进程内显式启动 NewPhotoListActivity（返回本地路径）。
-                    // 非 TIM 宿主或启动失败时回退系统原生照片选择器。
-                    val timAlbumIntent = buildTimAlbumIntent(context)
-                    val launched = if (timAlbumIntent != null) {
-                        runCatching { systemGalleryLauncher.launch(timAlbumIntent) }
-                            .onFailure { t ->
-                                Log.w("Material3Tim", "album: launch tim album failed: ${t.javaClass.simpleName} ${t.message}")
-                            }
-                            .isSuccess
-                    } else {
-                        false
-                    }
-                    if (!launched) {
-                        Log.i("Material3Tim", "album: tim album unavailable, fallback photo picker")
-                        runCatching {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
-                            )
-                        }.onFailure {
-                            android.widget.Toast.makeText(
-                                context,
-                                context.getString(R.string.chat_gallery_unavailable),
-                                android.widget.Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                    }
+                    // 自带相册选择页：直接走 TIM 宿主已授予的媒体权限读取 MediaStore（不跳 TIM 原生相册），
+                    // 避免 NewPhotoListActivity 首次打开等待加载；页内保留系统照片选择器 / 其他应用兜底。
+                    showGalleryPicker = true
                 } else {
                     // 系统原生照片选择器（图片 + 视频，多选上限 MAX_PICK_IMAGES）。
-                    photoPickerLauncher.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
-                    )
+                    runCatching {
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+                        )
+                    }.onFailure {
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(R.string.chat_gallery_unavailable),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
                 }
             }
 
@@ -2441,6 +2418,7 @@ private fun ChatDetailContent(
             },
             com.material3tim.ui.component.markdown.LocalMarkdownInlineCmd provides onInlineCmd,
         ) {
+        Box(modifier = Modifier.fillMaxSize()) {
         when (LocalUiMode.current) {
             UiMode.Miuix -> ChatDetailMiuix(
             chat = chat,
@@ -2579,6 +2557,31 @@ private fun ChatDetailContent(
             onSendSystemFace = onSendSystemFace,
             imeController = imeController,
         )
+        }
+        // 自带相册选择页覆盖在聊天页之上（同一窗口内，避免宿主 Dialog 焦点/返回键问题）。
+        if (showGalleryPicker) {
+            ChatGalleryPickerScreen(
+                onDismiss = { showGalleryPicker = false },
+                onPickedUris = { uris ->
+                    showGalleryPicker = false
+                    processPickedUris(uris)
+                },
+                onOpenSystemPicker = {
+                    showGalleryPicker = false
+                    runCatching {
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+                        )
+                    }.onFailure {
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(R.string.chat_gallery_unavailable),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
+            )
+        }
         }
         }
     }
@@ -2933,8 +2936,8 @@ internal fun chatSubtitle(chat: ChatItem, showOnlineInGroup: Boolean = false): S
 /** 分组末尾头像下移量：让头像底边对齐气泡底边（跳过气泡下方的时间 / 已读行）。 */
 internal val ChatAvatarMetaLift = 18.dp
 
-/** 聊天加号「相册」多选上限（系统 Photo Picker / ACTION_GET_CONTENT 单次最多可选张数）。 */
-private const val MAX_PICK_IMAGES = 9
+/** 聊天加号「相册」多选上限（自带相册 / 系统 Photo Picker / ACTION_GET_CONTENT 单次最多可选张数）。 */
+internal const val MAX_PICK_IMAGES = 9
 
 /** 与 bridge 一致的日志 tag：视频/图片选择与发送链路。 */
 private const val MediaLogTag = "Material3Tim"
@@ -3097,12 +3100,12 @@ private fun copyPickedVideoToCache(context: Context, uri: Uri, index: Int, mime:
 private val VideoFileExtensions = setOf("mp4", "mov", "3gp", "3gpp", "webm", "mkv", "avi", "m4v")
 
 /**
- * 从 TIM 相册 / 系统选择器返回的 Intent 中提取选中项：
+ * 从外部选图 Intent 中提取选中项（系统选择器 / 自带相册「其他应用」chooser 共用）：
  * - TIM 相册（PhotoConst.START_ACTIVITY_FOR_RESULT=true）返回 PhotoConst.PHOTO_PATHS 本地路径列表
  *   （单张另有 SINGLE_PHOTO_PATH）；
  * - 系统选择器返回 content:// URI（单选 data / 多选 clipData）。
  */
-private fun extractPickedUris(data: Intent?): List<Uri> {
+internal fun extractPickedUris(data: Intent?): List<Uri> {
     if (data == null) return emptyList()
     val result = ArrayList<Uri>()
     val paths = ArrayList<String>()
@@ -3125,27 +3128,6 @@ private fun extractPickedUris(data: Intent?): List<Uri> {
     }
     return result.distinct()
 }
-
-/**
- * 构造 TIM 内置相册（NewPhotoListActivity）启动 Intent。
- * 仅在 TIM 宿主（com.tencent.tim）内可用；独立 App / 非宿主返回 null 由调用方回退原生照片选择器。
- */
-private fun buildTimAlbumIntent(context: Context): Intent? = runCatching {
-    if (context.packageName != "com.tencent.tim") return@runCatching null
-    Class.forName(
-        "com.tencent.mobileqq.activity.photo.album.NewPhotoListActivity",
-        false,
-        context.classLoader,
-    )
-    Intent()
-        .setClassName(context.packageName, "com.tencent.mobileqq.activity.photo.album.NewPhotoListActivity")
-        .putExtra("PhotoConst.START_ACTIVITY_FOR_RESULT", true)
-        .putExtra("PhotoConst.MAXUM_SELECTED_NUM", MAX_PICK_IMAGES)
-        .putExtra("PhotoConst.IS_SINGLE_MODE", false)
-        .putExtra("PhotoConst.SHOW_ALBUM", true)
-        .putExtra("PhotoConst.INIT_ACTIVITY_PACKAGE_NAME", context.packageName)
-        .putExtra("PhotoConst.INIT_ACTIVITY_CLASS_NAME", "com.tencent.mobileqq.activity.SplashActivity")
-}.getOrNull()
 
 /** 显示名是否像视频文件（扩展名判断）。 */
 private fun isVideoDisplayName(displayName: String?): Boolean {
