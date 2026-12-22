@@ -93,8 +93,6 @@ internal fun ChatComposerPanel(
     pendingImages: @Composable () -> Unit = {},
     bandColor: Color,
     imeInsetPx: () -> Int,
-    /** 面板槽位垫底色（null=沿用 bandColor*0.90；面板启用渐进模糊时传透明，避免把模糊盖成纯色）。 */
-    panelSlotBackground: Color? = null,
     reply: @Composable (ChatMessage?) -> Unit,
     inputBar: @Composable () -> Unit,
     panel: @Composable () -> Unit,
@@ -172,7 +170,7 @@ internal fun ChatComposerPanel(
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .background(panelSlotBackground ?: bandColor.copy(alpha = ChatComposerBandMaxAlpha)),
+                        .background(bandColor.copy(alpha = ChatComposerBandMaxAlpha)),
                 )
                 panel()
             }

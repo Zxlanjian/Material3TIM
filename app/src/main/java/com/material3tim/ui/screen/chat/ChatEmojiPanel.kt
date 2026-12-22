@@ -91,9 +91,6 @@ import com.material3tim.data.source.AppDataSources
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.TabRow
-import top.yukonga.miuix.kmp.blur.Backdrop
-import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -1264,9 +1261,6 @@ internal fun ChatEmojiPanelMiuix(
         }
     }
 
-    // Phase 2f：面板内玻璃 Tab 采样聊天列表 backdrop（面板不在列表录制层内，无自采样）；
-    // 关闭渐进模糊时为 null → 回退普通 Miuix TabRow。
-    val panelBackdrop = if (custom.panelProgressiveBlur) LocalChatComposerBackdrop.current else null
     val panelShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     val panelHeight = chatEmojiPanelHeight(custom, imeHeight)
 
@@ -1292,28 +1286,15 @@ internal fun ChatEmojiPanelMiuix(
             when {
                 visibleTabs.size >= 2 -> {
                     val selectedVisibleIndex = visibleTabs.indexOf(effectiveTab).coerceAtLeast(0)
-                    if (panelBackdrop != null) {
-                        // backdrop 可用（模糊开启 + 设备支持 runtime shader）→ miuix-glass 分段玻璃 Tab。
-                        GlassSegmentedTabRow(
-                            tabs = visibleLabels,
-                            selectedIndex = selectedVisibleIndex,
-                            onSelect = { index ->
-                                tab = visibleTabs.getOrElse(index) { ChatEmojiPanelTab.Emoji }
-                            },
-                            backdrop = panelBackdrop,
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                        )
-                    } else {
-                        // 回退：关闭模糊 / 设备不支持 runtime shader → 原 Miuix TabRow。
-                        TabRow(
-                            tabs = visibleLabels,
-                            selectedTabIndex = selectedVisibleIndex,
-                            onTabSelected = { index ->
-                                tab = visibleTabs.getOrElse(index) { ChatEmojiPanelTab.Emoji }
-                            },
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                        )
-                    }
+                    // 面板背景为不透明实色，Tab 使用原 Miuix TabRow（不再采样列表 backdrop）。
+                    TabRow(
+                        tabs = visibleLabels,
+                        selectedTabIndex = selectedVisibleIndex,
+                        onTabSelected = { index ->
+                            tab = visibleTabs.getOrElse(index) { ChatEmojiPanelTab.Emoji }
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
                 }
                 visibleTabs.isEmpty() -> MiuixText(
                     text = stringResource(R.string.custom_emoji_all_hidden),
@@ -1343,7 +1324,6 @@ internal fun ChatEmojiPanelMiuix(
                     onSendStickerPackEmoji = onSendStickerPackEmoji,
                     onMoveFavoriteToTop = onMoveFavoriteToTop,
                     onDeleteFavorite = onDeleteFavorite,
-                    backdrop = panelBackdrop,
                     // 底部有「收藏 / 全部」分类层：补 margin（含手势条安全区）托住分类 tab。
                     modifier = Modifier
                         .weight(1f)
@@ -1367,7 +1347,6 @@ private fun StickerTabMiuix(
     onSendStickerPackEmoji: (packId: String, eId: String) -> Unit,
     onMoveFavoriteToTop: (CustomEmoji) -> Unit,
     onDeleteFavorite: (CustomEmoji) -> Unit,
-    backdrop: Backdrop? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -1523,28 +1502,15 @@ private fun StickerTabMiuix(
         if (visibleBottomTabs.size >= 2) {
             Spacer(Modifier.height(6.dp))
             val selectedBottomIndex = visibleBottomTabs.indexOf(effectiveBottomTab).coerceAtLeast(0)
-            if (backdrop != null) {
-                // 同上层 Tab：面板级玻璃分段 Tab（采样面板底色，不采样自身）。
-                GlassSegmentedTabRow(
-                    tabs = bottomLabels,
-                    selectedIndex = selectedBottomIndex,
-                    onSelect = { index ->
-                        bottomTab = visibleBottomTabs.getOrElse(index) { STICKER_TAB_FAVORITES }
-                    },
-                    backdrop = backdrop,
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                )
-            } else {
-                // 回退：关闭模糊 / 设备不支持 runtime shader → 原 Miuix TabRow。
-                TabRow(
-                    tabs = bottomLabels,
-                    selectedTabIndex = selectedBottomIndex,
-                    onTabSelected = { index ->
-                        bottomTab = visibleBottomTabs.getOrElse(index) { STICKER_TAB_FAVORITES }
-                    },
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                )
-            }
+            // 面板背景为不透明实色，Tab 使用原 Miuix TabRow。
+            TabRow(
+                tabs = bottomLabels,
+                selectedTabIndex = selectedBottomIndex,
+                onTabSelected = { index ->
+                    bottomTab = visibleBottomTabs.getOrElse(index) { STICKER_TAB_FAVORITES }
+                },
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
         }
     }
 }

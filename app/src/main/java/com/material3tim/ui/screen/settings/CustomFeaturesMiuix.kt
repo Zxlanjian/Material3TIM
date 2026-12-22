@@ -219,14 +219,6 @@ fun CustomFeaturesMiuix(custom: ChatCustomizationState) {
                                 onCheckedChange = ChatCustomizationStore::setRoleBadgeColored,
                             )
                         },
-                        CardItem("panelBlur") {
-                            SwitchPreference(
-                                title = stringResource(R.string.custom_panel_blur),
-                                summary = stringResource(R.string.custom_panel_blur_summary),
-                                checked = custom.panelProgressiveBlur,
-                                onCheckedChange = ChatCustomizationStore::setPanelProgressiveBlur,
-                            )
-                        },
                         CardItem("imageGallerySwipe") {
                             SwitchPreference(
                                 title = stringResource(R.string.custom_image_gallery_swipe),
