@@ -81,8 +81,8 @@ android {
     defaultConfig {
         minSdk = androidMinSdkVersion
         targetSdk = androidTargetSdkVersion
-        versionCode = 21
-        versionName = "0.6.15"
+        versionCode = 22
+        versionName = "0.6.16"
         applicationId = "io.github.linx3141.material3tim"
 
         resValue("string", "app_name", "Material3 TIM")
