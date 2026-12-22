@@ -22,6 +22,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.center
 import androidx.compose.runtime.mutableFloatStateOf
@@ -68,6 +69,7 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.clickable
@@ -113,11 +115,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.contextmenu.builder.item
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
@@ -178,6 +178,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.rememberCoroutineScope
@@ -245,7 +246,6 @@ import com.material3tim.data.model.ChatPartKind
 import com.material3tim.data.model.isPlaceholderDisplayName
 import com.material3tim.ui.component.ChatAvatar
 import com.material3tim.ui.component.material.trackPressPosition
-import com.material3tim.ui.component.material.ExpressiveAlertDialog
 import com.material3tim.ui.component.material.ExpressiveToggleButton
 import com.material3tim.ui.component.material.OffsetAnchoredExpressiveMenu
 import com.material3tim.ui.component.material.expressiveToggleButtonColors
@@ -781,8 +781,6 @@ internal fun ChatDetailMaterial(
         selectedIds = selectedMessageIds,
         onToggle = onToggleSelectMessage,
     )
-    // 长按菜单「选择文本」目标消息：非空时展示可手动框选文本的弹窗。
-    var selectTextMessage by remember(chat.id) { mutableStateOf<ChatMessage?>(null) }
     // @ 成员选择底部 Sheet：标准 material3 ModalBottomSheet（Dialog 自带 scrim/inset/大屏限宽）。
     // 输入 @ 时我们已请求收起 IME；再等 IME 完全收起后才挂载 Dialog，避免 Dialog 抢焦点
     // 与 IME 收起动画叠加造成键盘/Sheet 快速闪动（Miuix 是内嵌 overlay，不存在此问题）。
@@ -815,11 +813,6 @@ internal fun ChatDetailMaterial(
         onRetry = onAtMembersRequested,
     )
 
-    SelectTextDialogMaterial(
-        message = selectTextMessage,
-        onDismissRequest = { selectTextMessage = null },
-    )
-
     CompositionLocalProvider(
         LocalChatComposerBackdrop provides composerBackdrop,
         LocalMessageMenuAction provides { action, menuMessage ->
@@ -842,7 +835,6 @@ internal fun ChatDetailMaterial(
                 onMultiSelect = onEnterSelection,
                 onForward = onForwardMessage,
                 onPlusOne = onPlusOne,
-                onSelectText = { selectTextMessage = it },
             )
             }
         },
@@ -1421,6 +1413,9 @@ private fun MessageRowMaterial(
     val isMe = message.isMe
     val selection = LocalMessageSelection.current
     val selectionActive = selection?.active == true
+    // 文本气泡内 SelectionContainer 的选区范围（root 坐标，key=文本片段下标）：
+    // 长按落在文本上时消息菜单与系统文本选择共存；落在非文本区域维持原有菜单行为。
+    val selectableTextBounds = remember(message.id) { mutableStateMapOf<Int, Rect>() }
     // +1/失败徽标固定占 26dp + 8dp 间距：开启侧边槽位时只缩减气泡最大宽度，
     // 不再挤压头像或把 +1 圆钮压成竖条。
     val hasSideSlot = (isMe && (failed || (showPlusOne && !selectionActive))) ||
@@ -1561,6 +1556,7 @@ private fun MessageRowMaterial(
                         canRecallOthers = canRecallOthers,
                         canAtSender = canGroupAtSender,
                         canAddToFavorite = canAddToFavorite,
+                        selectableTextBounds = selectableTextBounds,
                     ) {
                         ChatBubbleMaterial(
                             message = message,
@@ -1571,6 +1567,7 @@ private fun MessageRowMaterial(
                             onArkGroupNoticeClick = onArkGroupNoticeClick,
                             highlighted = message.id == locateHighlightId,
                             highlightToken = locateHighlightToken,
+                            onSelectableTextBounds = { key, bounds -> selectableTextBounds[key] = bounds },
                         )
                     }
                 }
@@ -1793,6 +1790,7 @@ private fun ChatBubbleMaterial(
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
     highlighted: Boolean = false,
     highlightToken: Int = 0,
+    onSelectableTextBounds: (Int, Rect) -> Unit = { _, _ -> },
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val isMe = message.isMe
@@ -1813,9 +1811,9 @@ private fun ChatBubbleMaterial(
     }
     if (message.parts.isNotEmpty()) {
         // 多元素消息（文本+表情+图片混排）：按 parts 顺序渲染，避免只显示第一个元素丢图。
-        MultiPartBubbleMaterial(message, container, content, position, isCustomBubbleColor, highlightModifier)
+        MultiPartBubbleMaterial(message, container, content, position, isCustomBubbleColor, highlightModifier, onSelectableTextBounds)
     } else when (message.type) {
-        ChatMessageType.TEXT -> TextBubbleMaterial(message, container, content, position, highlightModifier)
+        ChatMessageType.TEXT -> TextBubbleMaterial(message, container, content, position, highlightModifier, onSelectableTextBounds)
         ChatMessageType.IMAGE -> ImageBubbleMaterial(message, position, container, content, isCustomBubbleColor, highlightModifier)
         ChatMessageType.FILE -> FileBubbleMaterial(
             message = message,
@@ -1934,6 +1932,7 @@ private fun TextBubbleMaterial(
     content: Color,
     position: ChatBubblePosition,
     modifier: Modifier = Modifier,
+    onSelectableTextBounds: (Int, Rect) -> Unit = { _, _ -> },
 ) {
     val messageBodyStyle = customMessageTextStyle(MaterialTheme.typography.bodyLarge)
     Surface(
@@ -2051,14 +2050,21 @@ private fun TextBubbleMaterial(
 
                 }
             } else {
-                Text(
-                    text = linkifyContent(
-                        message.content,
-                        if (message.isMe) content else MaterialTheme.colorScheme.primary,
-                    ),
-                    style = messageBodyStyle,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                )
+                Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
+                    SelectionContainer(
+                        modifier = Modifier.onGloballyPositioned {
+                            onSelectableTextBounds(0, it.boundsInRoot())
+                        },
+                    ) {
+                        Text(
+                            text = linkifyContent(
+                                message.content,
+                                if (message.isMe) content else MaterialTheme.colorScheme.primary,
+                            ),
+                            style = messageBodyStyle,
+                        )
+                    }
+                }
             }
         }
     }
@@ -2075,6 +2081,7 @@ private fun InlinePartsBubbleMaterial(
     parts: List<ChatPart> = message.parts,
     facePlayToken: Int = 0,
     modifier: Modifier = Modifier,
+    onSelectableTextBounds: (Int, Rect) -> Unit = { _, _ -> },
 ) {
     val annotated = remember(parts) {
         buildAnnotatedString {
@@ -2148,13 +2155,20 @@ private fun InlinePartsBubbleMaterial(
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.ui.platform.LocalUriHandler provides uriHandler,
         ) {
-            Text(
-                text = annotated,
-                inlineContent = inlineContent,
-                style = customMessageTextStyle(MaterialTheme.typography.bodyLarge),
-                color = content,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-            )
+            Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
+                SelectionContainer(
+                    modifier = Modifier.onGloballyPositioned {
+                        onSelectableTextBounds(0, it.boundsInRoot())
+                    },
+                ) {
+                    Text(
+                        text = annotated,
+                        inlineContent = inlineContent,
+                        style = customMessageTextStyle(MaterialTheme.typography.bodyLarge),
+                        color = content,
+                    )
+                }
+            }
         }
     }
 }
@@ -2171,6 +2185,7 @@ private fun MultiPartBubbleMaterial(
     position: ChatBubblePosition,
     isCustomBubbleColor: Boolean = false,
     modifier: Modifier = Modifier,
+    onSelectableTextBounds: (Int, Rect) -> Unit = { _, _ -> },
 ) {
     val navigator = LocalNavigator.current
     val imageLauncher = LocalChatImageLauncher.current
@@ -2201,7 +2216,15 @@ private fun MultiPartBubbleMaterial(
             it.kind == ChatPartKind.IMAGE && !it.isSystemFace && !it.isSuperEmoji
         }
     ) {
-        InlinePartsBubbleMaterial(message, container, content, position, uriHandler, modifier = modifier)
+        InlinePartsBubbleMaterial(
+            message = message,
+            container = container,
+            content = content,
+            position = position,
+            uriHandler = uriHandler,
+            modifier = modifier,
+            onSelectableTextBounds = onSelectableTextBounds,
+        )
         return
     }
     Surface(
@@ -2219,14 +2242,20 @@ private fun MultiPartBubbleMaterial(
             ) {
                 message.parts.forEachIndexed { partIndex, part ->
                     when (part.kind) {
-                        ChatPartKind.TEXT -> Text(
-                            text = linkifyContent(
-                                part.text,
-                                if (message.isMe) content else colorScheme.primary,
-                            ),
-                            style = customMessageTextStyle(MaterialTheme.typography.bodyLarge),
-                            color = content,
-                        )
+                        ChatPartKind.TEXT -> SelectionContainer(
+                            modifier = Modifier.onGloballyPositioned {
+                                onSelectableTextBounds(partIndex, it.boundsInRoot())
+                            },
+                        ) {
+                            Text(
+                                text = linkifyContent(
+                                    part.text,
+                                    if (message.isMe) content else colorScheme.primary,
+                                ),
+                                style = customMessageTextStyle(MaterialTheme.typography.bodyLarge),
+                                color = content,
+                            )
+                        }
                         ChatPartKind.IMAGE -> {
                             val emojiPart = part.emojiImage
                             val rawRatio = if (part.imageWidth > 0 && part.imageHeight > 0) {
@@ -3954,11 +3983,9 @@ private fun handleMessageMenuActionMaterial(
     onMultiSelect: (ChatMessage) -> Unit = {},
     onForward: (ChatMessage) -> Unit = {},
     onPlusOne: (ChatMessage) -> Unit = {},
-    onSelectText: (ChatMessage) -> Unit = {},
 ) {
     when (action) {
         MessageMenuAction.COPY -> copyMessageText(context, message)
-        MessageMenuAction.SELECT_TEXT -> onSelectText(message)
         MessageMenuAction.COPY_IMAGE -> copyMessageImageToClipboard(context, message)
         MessageMenuAction.REPLY -> onReply(message)
         MessageMenuAction.RECALL -> onRecall(message)
@@ -3971,69 +3998,6 @@ private fun handleMessageMenuActionMaterial(
         MessageMenuAction.ADD_TO_FAVORITE -> Unit
     }
 }
-
-/**
- * 长按菜单「选择文本」弹窗：展示消息完整可复制文本，包在 SelectionContainer 中。
- * 弹窗是独立 Dialog 窗口，长按文本即可出现系统选区手柄与复制工具栏，拖动手柄选择范围。
- */
-@Composable
-private fun SelectTextDialogMaterial(
-    message: ChatMessage?,
-    onDismissRequest: () -> Unit,
-) {
-    val context = LocalContext.current
-    // 关闭动画播放期间 message 已置空，锁存最后一次消息，避免弹窗内容突然清空闪跳。
-    var lastMessage by remember { mutableStateOf<ChatMessage?>(null) }
-    LaunchedEffect(message) {
-        if (message != null) lastMessage = message
-    }
-    val displayMessage = message ?: lastMessage
-    val displayText = displayMessage?.let { copyableMessageText(it) }.orEmpty()
-    ExpressiveAlertDialog(
-        show = message != null,
-        onDismissRequest = onDismissRequest,
-    ) {
-        Text(
-            text = stringResource(R.string.custom_menu_select_text),
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Spacer(Modifier.heightIn(min = 6.dp))
-        Text(
-            text = stringResource(R.string.custom_select_text_hint),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.heightIn(min = 12.dp))
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 300.dp)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            SelectionContainer {
-                Text(
-                    text = displayText,
-                    style = customMessageTextStyle(MaterialTheme.typography.bodyLarge),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-        }
-        Spacer(Modifier.heightIn(min = 16.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-        ) {
-            TextButton(onClick = onDismissRequest) {
-                Text(stringResource(R.string.custom_select_text_close))
-            }
-            TextButton(onClick = { displayMessage?.let { copyMessageText(context, it) } }) {
-                Text(stringResource(R.string.custom_select_text_copy_all))
-            }
-        }
-    }
-}
-
 
 /** 首次打开聊天且无缓存时的轻量骨架预览：转场期间避免列表空白。 */
 @Composable

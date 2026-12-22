@@ -56,6 +56,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -99,11 +100,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.contextmenu.builder.item
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
@@ -133,6 +132,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.rememberCoroutineScope
@@ -145,6 +145,7 @@ import com.material3tim.ui.theme.LocalShowTopAppBar
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.layout.Layout
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionInWindow
@@ -233,11 +234,7 @@ import top.yukonga.miuix.kmp.anim.folmeSpring
 import top.yukonga.miuix.kmp.basic.FloatingActionButton
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.rememberPullToRefreshState
-import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.glass.GlassDialog
-import top.yukonga.miuix.kmp.glass.GlassDialogButton
-import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 import top.yukonga.miuix.kmp.glass.glassPanel
@@ -747,8 +744,6 @@ internal fun ChatDetailMiuix(
         selectedIds = selectedMessageIds,
         onToggle = onToggleSelectMessage,
     )
-    // 长按菜单「选择文本」目标消息：非空时展示可手动框选文本的弹窗。
-    var selectTextMessage by remember(chat.id) { mutableStateOf<ChatMessage?>(null) }
     // @ 成员选择底部 Sheet：自带 overlay，不占聊天页布局。
     LaunchedEffect(atSheetVisible) {
         // 面板打开且成员为空：按需强制加载群成员（带 loading 态，避免空列表）。
@@ -764,12 +759,6 @@ internal fun ChatDetailMiuix(
         loading = atMembersLoading,
         failed = atMembersFailed,
         onRetry = onAtMembersRequested,
-    )
-
-    SelectTextDialogMiuix(
-        message = selectTextMessage,
-        backdrop = backdrop,
-        onDismissRequest = { selectTextMessage = null },
     )
 
     // 气泡/表情/附件长按菜单：LocalGlassMenu 下发给页面内触发方；host 放在页面 Box 末尾，
@@ -797,7 +786,6 @@ internal fun ChatDetailMiuix(
                 onMultiSelect = onEnterSelection,
                 onForward = onForwardMessage,
                 onPlusOne = onPlusOne,
-                onSelectText = { selectTextMessage = it },
             )
             }
         },
@@ -1406,6 +1394,9 @@ private fun MessageRowMiuix(
     val isMe = message.isMe
     val selection = LocalMessageSelection.current
     val selectionActive = selection?.active == true
+    // 文本气泡内 SelectionContainer 的选区范围（root 坐标，key=文本片段下标）：
+    // 长按落在文本上时消息菜单与系统文本选择共存；落在非文本区域维持原有菜单行为。
+    val selectableTextBounds = remember(message.id) { mutableStateMapOf<Int, Rect>() }
     // +1/失败徽标固定占 26dp + 8dp 间距：开启侧边槽位时只缩减气泡最大宽度，
     // 不再挤压头像或把 +1 圆钮压成竖条。
     val hasSideSlot = (isMe && (failed || (showPlusOne && !selectionActive))) ||
@@ -1544,6 +1535,7 @@ private fun MessageRowMiuix(
                         canRecallOthers = canRecallOthers,
                         canAtSender = canGroupAtSender,
                         canAddToFavorite = canAddToFavorite,
+                        selectableTextBounds = selectableTextBounds,
                     ) {
                         ChatBubbleMiuix(
                             message = message,
@@ -1554,6 +1546,7 @@ private fun MessageRowMiuix(
                             onArkGroupNoticeClick = onArkGroupNoticeClick,
                             highlighted = message.id == locateHighlightId,
                             highlightToken = locateHighlightToken,
+                            onSelectableTextBounds = { key, bounds -> selectableTextBounds[key] = bounds },
                         )
                     }
                 }
@@ -1777,6 +1770,7 @@ private fun ChatBubbleMiuix(
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
     highlighted: Boolean = false,
     highlightToken: Int = 0,
+    onSelectableTextBounds: (Int, Rect) -> Unit = { _, _ -> },
 ) {
     val isMe = message.isMe
     val bubbleColors = rememberBubbleColors(
@@ -1800,9 +1794,9 @@ private fun ChatBubbleMiuix(
     }
     if (message.parts.isNotEmpty()) {
         // 多元素消息（文本+表情+图片混排）：按 parts 顺序渲染，避免只显示第一个元素丢图。
-        MultiPartBubbleMiuix(message, container, content, position, isCustomBubbleColor, highlightModifier)
+        MultiPartBubbleMiuix(message, container, content, position, isCustomBubbleColor, highlightModifier, onSelectableTextBounds)
     } else when (message.type) {
-        ChatMessageType.TEXT -> TextBubbleMiuix(message, container, content, position, highlightModifier)
+        ChatMessageType.TEXT -> TextBubbleMiuix(message, container, content, position, highlightModifier, onSelectableTextBounds)
         ChatMessageType.IMAGE -> ImageBubbleMiuix(message, position, container, content, isCustomBubbleColor, highlightModifier)
         ChatMessageType.FILE -> FileBubbleMiuix(
             message = message,
@@ -1908,6 +1902,7 @@ private fun TextBubbleMiuix(
     content: Color,
     position: ChatBubblePosition,
     modifier: Modifier = Modifier,
+    onSelectableTextBounds: (Int, Rect) -> Unit = { _, _ -> },
 ) {
     Box(
         modifier = modifier
@@ -2024,16 +2019,22 @@ private fun TextBubbleMiuix(
 
                 }
             } else {
-                Text(
-                    // 自己气泡背景是 primary，链接再用 primary 会看不见：改用内容色 + 下划线。
-                    text = linkifyContent(
-                        message.content,
-                        if (message.isMe) content else colorScheme.primary,
-                    ),
-                    fontSize = customMessageFontSize(15f),
-                    fontWeight = customMessageFontWeight(),
-                    color = content,
-                )
+                SelectionContainer(
+                    modifier = Modifier.onGloballyPositioned {
+                        onSelectableTextBounds(0, it.boundsInRoot())
+                    },
+                ) {
+                    Text(
+                        // 自己气泡背景是 primary，链接再用 primary 会看不见：改用内容色 + 下划线。
+                        text = linkifyContent(
+                            message.content,
+                            if (message.isMe) content else colorScheme.primary,
+                        ),
+                        fontSize = customMessageFontSize(15f),
+                        fontWeight = customMessageFontWeight(),
+                        color = content,
+                    )
+                }
             }
         }
     }
@@ -2049,6 +2050,7 @@ private fun InlinePartsBubbleMiuix(
     parts: List<ChatPart> = message.parts,
     facePlayToken: Int = 0,
     modifier: Modifier = Modifier,
+    onSelectableTextBounds: (Int, Rect) -> Unit = { _, _ -> },
 ) {
     val annotated = remember(parts) {
         buildAnnotatedString {
@@ -2119,14 +2121,20 @@ private fun InlinePartsBubbleMiuix(
             .background(container)
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        androidx.compose.material3.Text(
-            text = annotated,
-            inlineContent = inlineContent,
-            fontSize = customMessageFontSize(15f),
-            lineHeight = customMessageFontSize(20f),
-            fontWeight = customMessageFontWeight(),
-            color = content,
-        )
+        SelectionContainer(
+            modifier = Modifier.onGloballyPositioned {
+                onSelectableTextBounds(0, it.boundsInRoot())
+            },
+        ) {
+            androidx.compose.material3.Text(
+                text = annotated,
+                inlineContent = inlineContent,
+                fontSize = customMessageFontSize(15f),
+                lineHeight = customMessageFontSize(20f),
+                fontWeight = customMessageFontWeight(),
+                color = content,
+            )
+        }
     }
 }
 
@@ -2142,6 +2150,7 @@ private fun MultiPartBubbleMiuix(
     position: ChatBubblePosition,
     isCustomBubbleColor: Boolean = false,
     modifier: Modifier = Modifier,
+    onSelectableTextBounds: (Int, Rect) -> Unit = { _, _ -> },
 ) {
     val navigator = LocalNavigator.current
     val imageLauncher = LocalChatImageLauncher.current
@@ -2152,7 +2161,14 @@ private fun MultiPartBubbleMiuix(
             it.kind == ChatPartKind.IMAGE && !it.isSystemFace && !it.isSuperEmoji
         }
     ) {
-        InlinePartsBubbleMiuix(message, container, content, position, modifier = modifier)
+        InlinePartsBubbleMiuix(
+            message = message,
+            container = container,
+            content = content,
+            position = position,
+            modifier = modifier,
+            onSelectableTextBounds = onSelectableTextBounds,
+        )
         return
     }
     val largeCorner = rememberChatBubbleLargeCorner()
@@ -2188,15 +2204,21 @@ private fun MultiPartBubbleMiuix(
         ) {
             message.parts.forEachIndexed { partIndex, part ->
                 when (part.kind) {
-                    ChatPartKind.TEXT -> Text(
-                        text = linkifyContent(
-                            part.text,
-                            if (message.isMe) content else colorScheme.primary,
-                        ),
-                        fontSize = customMessageFontSize(15f),
-                        fontWeight = customMessageFontWeight(),
-                        color = content,
-                    )
+                    ChatPartKind.TEXT -> SelectionContainer(
+                        modifier = Modifier.onGloballyPositioned {
+                            onSelectableTextBounds(partIndex, it.boundsInRoot())
+                        },
+                    ) {
+                        Text(
+                            text = linkifyContent(
+                                part.text,
+                                if (message.isMe) content else colorScheme.primary,
+                            ),
+                            fontSize = customMessageFontSize(15f),
+                            fontWeight = customMessageFontWeight(),
+                            color = content,
+                        )
+                    }
                     ChatPartKind.IMAGE -> {
                         val emojiPart = part.emojiImage
                         val rawRatio = if (part.imageWidth > 0 && part.imageHeight > 0) {
@@ -3690,11 +3712,9 @@ private fun handleMessageMenuAction(
     onMultiSelect: (ChatMessage) -> Unit = {},
     onForward: (ChatMessage) -> Unit = {},
     onPlusOne: (ChatMessage) -> Unit = {},
-    onSelectText: (ChatMessage) -> Unit = {},
 ) {
     when (action) {
         MessageMenuAction.COPY -> copyMessageText(context, message)
-        MessageMenuAction.SELECT_TEXT -> onSelectText(message)
         MessageMenuAction.COPY_IMAGE -> copyMessageImageToClipboard(context, message)
         MessageMenuAction.REPLY -> onReply(message)
         MessageMenuAction.RECALL -> onRecall(message)
@@ -3707,75 +3727,6 @@ private fun handleMessageMenuAction(
         MessageMenuAction.ADD_TO_FAVORITE -> Unit
     }
 }
-
-/**
- * 长按菜单「选择文本」弹窗（Miuix）：与 M3E 行为一致，玻璃弹窗内长按选字/拖动手柄，
- * 底部提供关闭与复制全部。
- */
-@Composable
-private fun SelectTextDialogMiuix(
-    message: ChatMessage?,
-    backdrop: Backdrop?,
-    onDismissRequest: () -> Unit,
-) {
-    val context = LocalContext.current
-    // 关闭动画播放期间 message 已置空，锁存最后一次消息，避免弹窗内容突然清空闪跳。
-    var lastMessage by remember { mutableStateOf<ChatMessage?>(null) }
-    LaunchedEffect(message) {
-        if (message != null) lastMessage = message
-    }
-    val displayMessage = message ?: lastMessage
-    val displayText = displayMessage?.let { copyableMessageText(it) }.orEmpty()
-    GlassDialog(
-        show = message != null,
-        onDismissRequest = onDismissRequest,
-        backdrop = backdrop,
-        title = stringResource(R.string.custom_menu_select_text),
-        summary = stringResource(R.string.custom_select_text_hint),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 300.dp)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            SelectionContainer {
-                Text(
-                    text = displayText,
-                    fontSize = customMessageFontSize(15f),
-                    fontWeight = customMessageFontWeight(),
-                    color = colorScheme.onSurface,
-                )
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            GlassDialogButton(
-                onClick = onDismissRequest,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(
-                    text = stringResource(R.string.custom_select_text_close),
-                    style = MiuixTheme.textStyles.button,
-                )
-            }
-            GlassDialogButton(
-                onClick = { displayMessage?.let { copyMessageText(context, it) } },
-                modifier = Modifier.weight(1f),
-                role = GlassDialogButtonRole.Primary,
-            ) {
-                Text(
-                    text = stringResource(R.string.custom_select_text_copy_all),
-                    style = MiuixTheme.textStyles.button,
-                )
-            }
-        }
-    }
-}
-
 
 /** 首次打开聊天且无缓存时的轻量骨架预览：转场期间避免列表空白。 */
 @Composable

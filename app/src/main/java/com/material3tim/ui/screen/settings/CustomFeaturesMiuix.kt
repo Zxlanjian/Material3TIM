@@ -702,7 +702,6 @@ private fun menuActionCardsMiuix(custom: ChatCustomizationState): List<CardItem>
     val actions = listOf(
         "PLUS_ONE" to R.string.custom_menu_plus_one,
         "COPY" to R.string.custom_menu_copy,
-        "SELECT_TEXT" to R.string.custom_menu_select_text,
         "COPY_IMAGE" to R.string.custom_menu_copy_image,
         "FORWARD" to R.string.custom_menu_forward,
         "MULTI_SELECT" to R.string.custom_menu_multi_select,
