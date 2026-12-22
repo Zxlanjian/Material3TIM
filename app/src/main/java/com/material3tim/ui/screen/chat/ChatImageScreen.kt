@@ -201,6 +201,8 @@ fun ChatImageScreen(
     var zoomed by remember { mutableStateOf(false) }
     var resetToken by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
+    // 图片内容区避让系统状态栏，避免顶部内容与状态栏图标重叠。
+    val statusBarTopPx = WindowInsets.statusBars.getTop(density)
     val screenWidthPx = with(density) {
         LocalConfiguration.current.screenWidthDp.dp.roundToPx()
     }
@@ -445,8 +447,10 @@ fun ChatImageScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clipToBounds()
-                    .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
+                    .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
+                    // 图片内容从状态栏下方开始（状态栏区域保持纯黑底），长图滚动与 Fit 视口随可用区域收缩。
+                    .padding(top = with(density) { statusBarTopPx.toDp() })
+                    .clipToBounds(),
             ) {
                 HorizontalPager(
                     state = pagerState,
@@ -466,7 +470,11 @@ fun ChatImageScreen(
                             onToggleChrome = { chromeVisible = !chromeVisible },
                             onShowChrome = { chromeVisible = true },
                             onLongPress = { position, currentSavePath ->
-                                pressOffset = IntOffset(position.x.roundToInt(), position.y.roundToInt())
+                                // 手势坐标相对内容区（已扣除状态栏），菜单锚点在根 Box 需补回顶部 inset。
+                                pressOffset = IntOffset(
+                                    position.x.roundToInt(),
+                                    (position.y + statusBarTopPx).roundToInt(),
+                                )
                                 menuEntry = entry
                                 menuSavePath = currentSavePath
                                 menuVisible = true
