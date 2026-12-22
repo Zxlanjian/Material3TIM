@@ -81,9 +81,7 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.TabRowDefaults
-import top.yukonga.miuix.kmp.blur.ProgressiveBlur
 import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.basic.TabRowWithContour
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
@@ -172,8 +170,6 @@ internal fun ChatAttachPanelMaterial(
     onCameraAction: (Boolean) -> Unit = {},
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val custom = LocalChatCustomization.current
-    val blurBackdrop = if (custom.panelProgressiveBlur) LocalChatComposerBackdrop.current else null
     val panelShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     // 相机单击：弹出「拍照 / 录像」气泡菜单（锚点=点击位置），不直接拉起相机。
     var cameraMenuVisible by remember { mutableStateOf(false) }
@@ -185,20 +181,8 @@ internal fun ChatAttachPanelMaterial(
             .fillMaxWidth()
             .padding(top = 8.dp)
             .clip(panelShape)
-            .then(
-                if (blurBackdrop != null) {
-                    Modifier.progressiveTextureBlur(
-                        backdrop = blurBackdrop,
-                        shape = panelShape,
-                        blurRadius = 25f,
-                        gradient = ProgressiveBlur.Bottom,
-                    )
-                } else Modifier
-            )
-            .background(
-                if (blurBackdrop != null) colorScheme.surfaceContainerLow.copy(alpha = 0.30f)
-                else colorScheme.surfaceContainerLow
-            ),
+            // 面板背景始终使用原版不透明实色（不再跟随「面板渐进模糊」做半透明/模糊）。
+            .background(colorScheme.surfaceContainerLow),
         shape = panelShape,
         color = androidx.compose.ui.graphics.Color.Transparent,
         contentColor = colorScheme.onSurface,
@@ -358,10 +342,10 @@ internal fun ChatAttachPanelMiuix(
         stringResource(R.string.attach_page_more),
     )
 
-    // Phase 2f：附件面板内玻璃 Tab 采样聊天列表 backdrop（不再绘制独立不透明面板底色）。
+    // Phase 2f：附件面板内玻璃 Tab 采样聊天列表 backdrop（面板不在录制层内，无自采样）；
+    // 面板自身背景始终为不透明实色，关闭渐进模糊时 backdrop 为 null → 回退普通 TabRowWithContour。
     val custom = LocalChatCustomization.current
-    val panelBlurBackdrop = if (custom.panelProgressiveBlur) LocalChatComposerBackdrop.current else null
-    val panelBackdrop = panelBlurBackdrop
+    val panelBackdrop = if (custom.panelProgressiveBlur) LocalChatComposerBackdrop.current else null
     val attachPanelShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
 
     Column(
@@ -371,20 +355,8 @@ internal fun ChatAttachPanelMiuix(
             //（不padding）。底部 space 含导航栏高度，内容不沉入手势条区域。
             .height(maxOf(imeHeight, ChatEmojiPanelHeight))
             .clip(attachPanelShape)
-            .then(
-                if (panelBlurBackdrop != null) {
-                    Modifier.progressiveTextureBlur(
-                        backdrop = panelBlurBackdrop,
-                        shape = attachPanelShape,
-                        blurRadius = 25f,
-                        gradient = ProgressiveBlur.Bottom,
-                    )
-                } else Modifier
-            )
-            .background(
-                if (panelBlurBackdrop != null) colorScheme.surface.copy(alpha = 0.28f)
-                else androidx.compose.ui.graphics.Color.Transparent
-            )
+            // 面板背景始终使用原版不透明实色（不再跟随「面板渐进模糊」做半透明/模糊）。
+            .background(colorScheme.surface)
             .padding(
                 start = 16.dp,
                 end = 16.dp,
