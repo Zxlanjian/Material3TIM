@@ -8,7 +8,10 @@ import android.widget.Toast
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddReaction
 import androidx.compose.material.icons.filled.AlternateEmail
@@ -31,19 +34,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
 import com.material3tim.R
 import com.material3tim.data.model.ChatMessage
 import com.material3tim.data.model.ChatMessageType
@@ -213,6 +220,8 @@ internal fun BubbleActionMenuHost(
     var pressOffset by remember(message.id) { mutableStateOf(IntOffset.Zero) }
     // 长按点（相对气泡左上角）：1dp 透明锚点 Box 放在这里，作为 morph 展开/收缩的中心。
     var pressPosition by remember(message.id) { mutableStateOf(Offset.Zero) }
+    // 气泡自身窗口矩形：菜单锚点改用它（放在气泡上方/下方，不挡文本），不再用长按点。
+    var bubbleBounds by remember(message.id) { mutableStateOf(IntRect.Zero) }
     // 双击加一：记录上一次抬手时间/位置，第二次快速点击时触发。
     var lastTapUptime by remember(message.id) { mutableStateOf(0L) }
     var lastTapPosition by remember(message.id) { mutableStateOf(Offset.Zero) }
@@ -246,6 +255,37 @@ internal fun BubbleActionMenuHost(
     val viewConfiguration = LocalViewConfiguration.current
     var hostCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val latestSelectableTextBounds by rememberUpdatedState(selectableTextBounds)
+    // Miuix 玻璃菜单锚点：1dp Box 放在气泡上方/下方（窗口坐标换算回宿主 Box 局部坐标）。
+    // 上方放得下优先放上方，否则下方；水平按发送方贴气泡右/左边（与 M3E 菜单一致）。
+    val density = LocalDensity.current
+    val windowSize = LocalWindowInfo.current.containerSize
+    val topInset = WindowInsets.statusBars.getTop(density)
+    val bottomInset = WindowInsets.navigationBars.getBottom(density)
+    val gapPx = with(density) { 8.dp.roundToPx() }
+    val marginPx = with(density) { 12.dp.roundToPx() }
+    val estMenuHeightPx = with(density) {
+        (44.dp * menuActions.size + 16.dp).coerceAtMost(416.dp).roundToPx()
+    }
+    val hostPositionInWindow = hostCoordinates?.positionInWindow()
+    val miuixAnchorOffset = if (bubbleBounds != IntRect.Zero && hostPositionInWindow != null) {
+        val aboveTop = bubbleBounds.top - gapPx - estMenuHeightPx
+        val belowTop = bubbleBounds.bottom + gapPx
+        val fitsAbove = aboveTop >= topInset + marginPx
+        val fitsBelow = belowTop + estMenuHeightPx <= windowSize.height - bottomInset - marginPx
+        val spaceAbove = bubbleBounds.top - topInset
+        val spaceBelow = windowSize.height - bottomInset - bubbleBounds.bottom
+        val useAbove = fitsAbove || (!fitsBelow && spaceAbove >= spaceBelow)
+        val minY = topInset + marginPx
+        val maxY = (windowSize.height - bottomInset - marginPx - estMenuHeightPx).coerceAtLeast(minY)
+        val anchorY = (if (useAbove) aboveTop else belowTop).coerceIn(minY, maxY)
+        val anchorX = if (message.isMe) bubbleBounds.right else bubbleBounds.left
+        IntOffset(
+            (anchorX - hostPositionInWindow.x).roundToInt(),
+            (anchorY - hostPositionInWindow.y).roundToInt(),
+        )
+    } else {
+        IntOffset(pressPosition.x.roundToInt(), pressPosition.y.roundToInt())
+    }
     Box(
         modifier = modifier
             .onGloballyPositioned { hostCoordinates = it }
@@ -304,6 +344,15 @@ internal fun BubbleActionMenuHost(
                             down.position.x.roundToInt(),
                             down.position.y.roundToInt(),
                         )
+                        hostCoordinates?.let { coords ->
+                            val r = coords.boundsInWindow()
+                            bubbleBounds = IntRect(
+                                r.left.roundToInt(),
+                                r.top.roundToInt(),
+                                r.right.roundToInt(),
+                                r.bottom.roundToInt(),
+                            )
+                        }
                         if (onSelectableText) {
                             // 文本区：不消费任何指针事件，让 SelectionContainer 正常建立选区；
                             // 长按后拖动仍由它扩展选区。等抬手再弹菜单，避免菜单 Popup 抢焦点/
@@ -331,7 +380,7 @@ internal fun BubbleActionMenuHost(
         // cornerRadius 与展开面板一致（24dp，start==end）→ 不会出现负圆角。
         Box(
             modifier = Modifier
-                .offset { IntOffset(pressPosition.x.roundToInt(), pressPosition.y.roundToInt()) }
+                .offset { miuixAnchorOffset }
                 .size(1.dp)
                 .glassPopupAnchor(anchor = menuAnchor, cornerRadius = 24.dp, floating = true),
         )
@@ -342,6 +391,7 @@ internal fun BubbleActionMenuHost(
                 actions = menuActions,
                 show = show,
                 anchor = menuAnchor,
+                isMe = message.isMe,
                 onDismiss = { show = false },
                 onAction = { action -> show = false; onMenuAction(action, message) },
             )
@@ -350,6 +400,8 @@ internal fun BubbleActionMenuHost(
                 actions = menuActions,
                 show = show,
                 pressOffset = pressOffset,
+                anchorRect = bubbleBounds.takeIf { it != IntRect.Zero },
+                alignToEnd = message.isMe,
                 onDismiss = { show = false },
                 onAction = { action -> show = false; onMenuAction(action, message) },
             )
@@ -364,6 +416,8 @@ private fun MaterialBubbleMenu(
     actions: List<MessageMenuAction>,
     show: Boolean,
     pressOffset: IntOffset,
+    anchorRect: IntRect?,
+    alignToEnd: Boolean,
     onDismiss: () -> Unit,
     onAction: (MessageMenuAction) -> Unit,
 ) {
@@ -380,6 +434,8 @@ private fun MaterialBubbleMenu(
         expanded = show,
         onDismissRequest = onDismiss,
         anchorOffset = pressOffset,
+        anchorRect = anchorRect,
+        alignToEnd = alignToEnd,
     ) {
         actions.forEachIndexed { index, action ->
             SelectableDropdownMenuItem(
@@ -414,6 +470,7 @@ private fun MiuixBubbleMenu(
     actions: List<MessageMenuAction>,
     show: Boolean,
     anchor: GlassPopupAnchor,
+    isMe: Boolean,
     onDismiss: () -> Unit,
     onAction: (MessageMenuAction) -> Unit,
 ) {
@@ -446,6 +503,7 @@ private fun MiuixBubbleMenu(
             entries = entries,
             backdrop = pageBackdrop,
             onDismiss = onDismiss,
+            horizontalAlignment = if (isMe) Alignment.End else Alignment.Start,
         )
     }
 }

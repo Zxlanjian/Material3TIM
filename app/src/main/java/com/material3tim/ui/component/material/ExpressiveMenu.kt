@@ -8,20 +8,70 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuPopup
+import androidx.compose.material3.DropdownMenuPopupPositionProvider
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+
+/**
+ * 气泡长按菜单定位：锚定在气泡矩形（窗口坐标 [anchorRect]）正上方/正下方，不覆盖气泡文本。
+ * - 正上方放得下优先放上方，否则下方，再不行 clamp 进窗口；
+ * - 水平：靠右气泡（[alignToEnd]）右对齐气泡右边，否则左对齐气泡左边；最后 clamp 进安全边距。
+ */
+private class BubbleRectPositionProvider(
+    private val density: Density,
+    private val anchorRect: IntRect,
+    private val alignToEnd: Boolean,
+) : DropdownMenuPopupPositionProvider {
+    override val transformOrigin: TransformOrigin = TransformOrigin(0.5f, 0.5f)
+
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val gap = with(density) { 8.dp.roundToPx() }
+        val margin = with(density) { 8.dp.roundToPx() }
+        val popupW = popupContentSize.width
+        val popupH = popupContentSize.height
+        val aboveTop = anchorRect.top - gap - popupH
+        val belowTop = anchorRect.bottom + gap
+        val maxTop = (windowSize.height - popupH - margin).coerceAtLeast(margin)
+        val top = when {
+            aboveTop >= margin -> aboveTop
+            belowTop + popupH <= windowSize.height - margin -> belowTop
+            else -> belowTop.coerceIn(margin, maxTop)
+        }
+        val rawLeft = if (alignToEnd) anchorRect.right - popupW else anchorRect.left
+        val maxLeft = (windowSize.width - popupW - margin).coerceAtLeast(margin)
+        val left = rawLeft.coerceIn(margin, maxLeft)
+        return IntOffset(left, top)
+    }
+}
 
 @Composable
 fun OffsetAnchoredExpressiveMenu(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     anchorOffset: IntOffset = IntOffset.Zero,
+    /** 气泡窗口矩形；非 null 时菜单优先落在气泡上方/下方（不挡文本），否则仍按长按点弹出。 */
+    anchorRect: IntRect? = null,
+    /** 水平对齐方向：true = 菜单右边对齐 anchorRect 右边（自己消息靠右），false = 左边对齐。 */
+    alignToEnd: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Box(
@@ -38,15 +88,37 @@ fun OffsetAnchoredExpressiveMenu(
             }
         }
     ) {
-        DropdownMenuPopup(
-            expanded = expanded,
-            onDismissRequest = onDismissRequest,
-        ) {
-            DropdownMenuGroup(
-                shapes = MenuDefaults.groupShape(index = 0, count = 1),
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                content = content,
-            )
+        val density = LocalDensity.current
+        val provider = if (anchorRect != null) {
+            remember(anchorRect, alignToEnd, density) {
+                BubbleRectPositionProvider(density, anchorRect, alignToEnd)
+            }
+        } else {
+            null
+        }
+        if (provider != null) {
+            DropdownMenuPopup(
+                expanded = expanded,
+                onDismissRequest = onDismissRequest,
+                popupPositionProvider = provider,
+            ) {
+                DropdownMenuGroup(
+                    shapes = MenuDefaults.groupShape(index = 0, count = 1),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    content = content,
+                )
+            }
+        } else {
+            DropdownMenuPopup(
+                expanded = expanded,
+                onDismissRequest = onDismissRequest,
+            ) {
+                DropdownMenuGroup(
+                    shapes = MenuDefaults.groupShape(index = 0, count = 1),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    content = content,
+                )
+            }
         }
     }
 }

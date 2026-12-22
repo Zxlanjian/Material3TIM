@@ -825,17 +825,18 @@ internal fun ChatDetailMaterial(
                 runCatching { chatInputFocusRequester.requestFocus() }
                 imeController.requestShow("at-sender")
             } else {
-            handleMessageMenuActionMaterial(
-                context = context,
-                action = action,
-                message = menuMessage,
-                onReply = onReplyRequest,
-                onDelete = onDeleteMessage,
-                onRecall = onRecallMessage,
-                onMultiSelect = onEnterSelection,
-                onForward = onForwardMessage,
-                onPlusOne = onPlusOne,
-            )
+                handleMessageMenuActionMaterial(
+                    context = context,
+                    scope = fabScope,
+                    action = action,
+                    message = menuMessage,
+                    onReply = onReplyRequest,
+                    onDelete = onDeleteMessage,
+                    onRecall = onRecallMessage,
+                    onMultiSelect = onEnterSelection,
+                    onForward = onForwardMessage,
+                    onPlusOne = onPlusOne,
+                )
             }
         },
         LocalMessageSelection provides selectionState,
@@ -3050,9 +3051,10 @@ private fun ChatInputBarMaterial(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val appContext = context.applicationContext ?: context
     val scope = rememberCoroutineScope()
     val pasteImageLabel = stringResource(R.string.chat_image_paste)
+    val pasteOkText = stringResource(R.string.chat_image_pasted)
+    val pasteFailText = stringResource(R.string.chat_image_paste_failed)
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val hideVoice = LocalChatCustomization.current.hideVoiceButton
@@ -3150,8 +3152,14 @@ private fun ChatInputBarMaterial(
                     onValueChange = { newValue ->
                         // 兜底：部分输入法把剪贴板图片以 content URI 文本粘贴进输入框；
                         // 不把 URI 写进文本，改为加入待发送图片预览。
-                        if (looksLikeClipboardImageUriPaste(appContext, composer.text, newValue.text)) {
-                            scope.launch { stageClipboardImageToComposer(appContext, composer) }
+                        if (looksLikeClipboardImageUriPaste(context, composer.text, newValue.text)) {
+                            scope.launch {
+                                runCatching {
+                                    stageClipboardImageToComposer(context, composer, pasteOkText, pasteFailText)
+                                }.onFailure { t ->
+                                    Log.w("Material3Tim", "clip: pasteImage uri failed ${t.javaClass.simpleName} ${t.message}")
+                                }
+                            }
                         } else {
                             // 输入 @ 唤起成员面板前先收起键盘：避免 ModalBottomSheet Dialog
                             // 抢焦点时 IME 闪烁（M3E），同时修复 Miuix overlay 不关键盘的问题。
@@ -3220,11 +3228,23 @@ private fun ChatInputBarMaterial(
                         )
                         // 文本选择菜单追加「粘贴图片」：剪贴板含图片时点击即把图片加入待发送预览。
                         .appendTextContextMenuComponents {
-                            if (hasClipboardImage(appContext)) {
-                                item(key = "clipboard_image", label = pasteImageLabel) {
-                                    close()
-                                    scope.launch { stageClipboardImageToComposer(appContext, composer) }
+                            // 整个菜单构建包 runCatching：宿主模式下任何资源/平台异常都不能拖垮输入框。
+                            runCatching {
+                                if (hasClipboardImage(context)) {
+                                    item(key = "clipboard_image", label = pasteImageLabel) {
+                                        runCatching { close() }
+                                        scope.launch {
+                                            runCatching {
+                                                stageClipboardImageToComposer(context, composer, pasteOkText, pasteFailText)
+                                            }.onFailure { t ->
+                                                Log.w("Material3Tim", "clip: pasteImage menu failed ${t.javaClass.simpleName} ${t.message}")
+                                                runCatching { Toast.makeText(context, pasteFailText, Toast.LENGTH_SHORT).show() }
+                                            }
+                                        }
+                                    }
                                 }
+                            }.onFailure { t ->
+                                Log.w("Material3Tim", "clip: menu build failed ${t.javaClass.simpleName} ${t.message}")
                             }
                         }
                     .onFocusChanged { focusState ->
@@ -3975,6 +3995,7 @@ private fun ReplyComposerBarMaterial(target: ChatMessage, onClear: () -> Unit) {
 /** 长按菜单动作处理：复制/引用/删除/转发/+1 由页面实现，未识别动作保留兜底提示。 */
 private fun handleMessageMenuActionMaterial(
     context: android.content.Context,
+    scope: kotlinx.coroutines.CoroutineScope,
     action: MessageMenuAction,
     message: ChatMessage,
     onReply: (ChatMessage) -> Unit,
@@ -3986,7 +4007,7 @@ private fun handleMessageMenuActionMaterial(
 ) {
     when (action) {
         MessageMenuAction.COPY -> copyMessageText(context, message)
-        MessageMenuAction.COPY_IMAGE -> copyMessageImageToClipboard(context, message)
+        MessageMenuAction.COPY_IMAGE -> scope.launch { copyMessageImageToClipboard(context, message) }
         MessageMenuAction.REPLY -> onReply(message)
         MessageMenuAction.RECALL -> onRecall(message)
         MessageMenuAction.DELETE -> onDelete(message)

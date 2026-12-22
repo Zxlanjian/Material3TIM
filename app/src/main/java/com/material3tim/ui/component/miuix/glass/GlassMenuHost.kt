@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.vector.ImageVector
 import top.yukonga.miuix.kmp.blur.Backdrop
@@ -83,6 +84,10 @@ class GlassMenuState {
     var backdrop: Backdrop? by mutableStateOf(null)
         private set
 
+    /** 菜单相对锚点的水平对齐：End（默认，靠右气泡右对齐）/ Start（对方气泡左对齐）。 */
+    var horizontalAlignment: Alignment.Horizontal by mutableStateOf(Alignment.End)
+        private set
+
     /** 外部关闭（空白点击 / 返回键 / 预测性返回）时通知触发方清除自己的 show 状态。 */
     private var onDismiss: (() -> Unit)? = null
 
@@ -101,12 +106,14 @@ class GlassMenuState {
         entries: List<GlassMenuEntry>,
         backdrop: Backdrop?,
         onDismiss: () -> Unit,
+        horizontalAlignment: Alignment.Horizontal = Alignment.End,
     ) {
         this.owner = owner
         this.anchor = anchor
         this.entries = entries
         this.backdrop = backdrop
         this.onDismiss = onDismiss
+        this.horizontalAlignment = horizontalAlignment
         if (anchor == null) {
             // 兜底路径不需要形状动画，直接显示。
             pendingOpen = false
@@ -214,6 +221,7 @@ fun BoxScope.GlassMenuHost(
             backdrop = state.backdrop,
             anchorContent = {},
             simplified = true,
+            horizontalAlignment = state.horizontalAlignment,
             visuals = visuals,
         ) {
             state.entries.forEach { entry -> GlassMenuItem(entry, state) }
