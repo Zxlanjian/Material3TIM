@@ -113,8 +113,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.contextmenu.builder.item
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
@@ -242,6 +245,7 @@ import com.material3tim.data.model.ChatPartKind
 import com.material3tim.data.model.isPlaceholderDisplayName
 import com.material3tim.ui.component.ChatAvatar
 import com.material3tim.ui.component.material.trackPressPosition
+import com.material3tim.ui.component.material.ExpressiveAlertDialog
 import com.material3tim.ui.component.material.ExpressiveToggleButton
 import com.material3tim.ui.component.material.OffsetAnchoredExpressiveMenu
 import com.material3tim.ui.component.material.expressiveToggleButtonColors
@@ -777,6 +781,8 @@ internal fun ChatDetailMaterial(
         selectedIds = selectedMessageIds,
         onToggle = onToggleSelectMessage,
     )
+    // 长按菜单「选择文本」目标消息：非空时展示可手动框选文本的弹窗。
+    var selectTextMessage by remember(chat.id) { mutableStateOf<ChatMessage?>(null) }
     // @ 成员选择底部 Sheet：标准 material3 ModalBottomSheet（Dialog 自带 scrim/inset/大屏限宽）。
     // 输入 @ 时我们已请求收起 IME；再等 IME 完全收起后才挂载 Dialog，避免 Dialog 抢焦点
     // 与 IME 收起动画叠加造成键盘/Sheet 快速闪动（Miuix 是内嵌 overlay，不存在此问题）。
@@ -809,6 +815,11 @@ internal fun ChatDetailMaterial(
         onRetry = onAtMembersRequested,
     )
 
+    SelectTextDialogMaterial(
+        message = selectTextMessage,
+        onDismissRequest = { selectTextMessage = null },
+    )
+
     CompositionLocalProvider(
         LocalChatComposerBackdrop provides composerBackdrop,
         LocalMessageMenuAction provides { action, menuMessage ->
@@ -831,6 +842,7 @@ internal fun ChatDetailMaterial(
                 onMultiSelect = onEnterSelection,
                 onForward = onForwardMessage,
                 onPlusOne = onPlusOne,
+                onSelectText = { selectTextMessage = it },
             )
             }
         },
@@ -3942,9 +3954,11 @@ private fun handleMessageMenuActionMaterial(
     onMultiSelect: (ChatMessage) -> Unit = {},
     onForward: (ChatMessage) -> Unit = {},
     onPlusOne: (ChatMessage) -> Unit = {},
+    onSelectText: (ChatMessage) -> Unit = {},
 ) {
     when (action) {
         MessageMenuAction.COPY -> copyMessageText(context, message)
+        MessageMenuAction.SELECT_TEXT -> onSelectText(message)
         MessageMenuAction.COPY_IMAGE -> copyMessageImageToClipboard(context, message)
         MessageMenuAction.REPLY -> onReply(message)
         MessageMenuAction.RECALL -> onRecall(message)
@@ -3955,6 +3969,68 @@ private fun handleMessageMenuActionMaterial(
         // at对方在 LocalMessageMenuAction provider 中单独处理（需聚焦输入框 + 弹键盘）。
         MessageMenuAction.AT_SENDER -> Unit
         MessageMenuAction.ADD_TO_FAVORITE -> Unit
+    }
+}
+
+/**
+ * 长按菜单「选择文本」弹窗：展示消息完整可复制文本，包在 SelectionContainer 中。
+ * 弹窗是独立 Dialog 窗口，长按文本即可出现系统选区手柄与复制工具栏，拖动手柄选择范围。
+ */
+@Composable
+private fun SelectTextDialogMaterial(
+    message: ChatMessage?,
+    onDismissRequest: () -> Unit,
+) {
+    val context = LocalContext.current
+    // 关闭动画播放期间 message 已置空，锁存最后一次消息，避免弹窗内容突然清空闪跳。
+    var lastMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    LaunchedEffect(message) {
+        if (message != null) lastMessage = message
+    }
+    val displayMessage = message ?: lastMessage
+    val displayText = displayMessage?.let { copyableMessageText(it) }.orEmpty()
+    ExpressiveAlertDialog(
+        show = message != null,
+        onDismissRequest = onDismissRequest,
+    ) {
+        Text(
+            text = stringResource(R.string.custom_menu_select_text),
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Spacer(Modifier.heightIn(min = 6.dp))
+        Text(
+            text = stringResource(R.string.custom_select_text_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.heightIn(min = 12.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 300.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            SelectionContainer {
+                Text(
+                    text = displayText,
+                    style = customMessageTextStyle(MaterialTheme.typography.bodyLarge),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+        Spacer(Modifier.heightIn(min = 16.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TextButton(onClick = onDismissRequest) {
+                Text(stringResource(R.string.custom_select_text_close))
+            }
+            TextButton(onClick = { displayMessage?.let { copyMessageText(context, it) } }) {
+                Text(stringResource(R.string.custom_select_text_copy_all))
+            }
+        }
     }
 }
 
