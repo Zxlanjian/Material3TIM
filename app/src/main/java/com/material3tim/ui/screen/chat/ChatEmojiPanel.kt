@@ -92,9 +92,7 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.blur.Backdrop
-import top.yukonga.miuix.kmp.blur.ProgressiveBlur
 import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextField
@@ -435,12 +433,6 @@ internal fun ChatEmojiPanelMaterial(
 
     val panelShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     val panelHeight = chatEmojiPanelHeight(custom, imeHeight)
-    val blurBackdrop = if (custom.panelProgressiveBlur) LocalChatComposerBackdrop.current else null
-    val panelColor = if (blurBackdrop != null) {
-        colorScheme.surfaceContainerLow.copy(alpha = 0.30f)
-    } else {
-        colorScheme.surfaceContainerLow
-    }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -448,17 +440,8 @@ internal fun ChatEmojiPanelMaterial(
             // 高度：开启自定义时使用自定义值，否则 max(IME 高度, 下限)。
             .height(panelHeight)
             .clip(panelShape)
-            .then(
-                if (blurBackdrop != null) {
-                    Modifier.progressiveTextureBlur(
-                        backdrop = blurBackdrop,
-                        shape = panelShape,
-                        blurRadius = 25f,
-                        gradient = ProgressiveBlur.Bottom,
-                    )
-                } else Modifier
-            )
-            .background(panelColor),
+            // 面板背景始终使用原版不透明实色（不再跟随「面板渐进模糊」做半透明/模糊）。
+            .background(colorScheme.surfaceContainerLow),
         shape = panelShape,
         color = androidx.compose.ui.graphics.Color.Transparent,
         contentColor = colorScheme.onSurface,
@@ -1286,8 +1269,6 @@ internal fun ChatEmojiPanelMiuix(
     val panelBackdrop = if (custom.panelProgressiveBlur) LocalChatComposerBackdrop.current else null
     val panelShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     val panelHeight = chatEmojiPanelHeight(custom, imeHeight)
-    val blurBackdrop = panelBackdrop
-    val panelColor = if (blurBackdrop != null) colorScheme.surface.copy(alpha = 0.28f) else colorScheme.surface
 
     Box(
         modifier = Modifier
@@ -1295,17 +1276,8 @@ internal fun ChatEmojiPanelMiuix(
             // 顶部不padding：面板直接贴住输入栏；高度：自定义开启时用自定义值，否则取 IME/下限。
             .height(panelHeight)
             .clip(panelShape)
-            .then(
-                if (blurBackdrop != null) {
-                    Modifier.progressiveTextureBlur(
-                        backdrop = blurBackdrop,
-                        shape = panelShape,
-                        blurRadius = 25f,
-                        gradient = ProgressiveBlur.Bottom,
-                    )
-                } else Modifier
-            )
-            .background(panelColor),
+            // 面板背景始终使用原版不透明实色（不再跟随「面板渐进模糊」做半透明/模糊）。
+            .background(colorScheme.surface),
     ) {
         Column(
             modifier = Modifier
