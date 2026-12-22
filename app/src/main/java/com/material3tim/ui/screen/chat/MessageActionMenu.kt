@@ -279,41 +279,38 @@ internal fun BubbleActionMenuHost(
     val viewConfiguration = LocalViewConfiguration.current
     var hostCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val latestSelectableTextBounds by rememberUpdatedState(selectableTextBounds)
-    // Miuix 玻璃菜单 1dp 锚点（相对宿主 Box 的本地偏移）：长按时一次性算好并写入 state。
-    // 不能依赖派生值在菜单已打开后才更新，否则 GlassTransformPopup 会从旧的 (0,0) 左上角 morph。
+    // Miuix 玻璃菜单锚点 = 气泡矩形（matchParentSize），GlassTransformPopup 从气泡本体 morph 展开/收缩；
+    // 菜单落位（气泡上方/下方）通过 gap 平移锚点矩形实现（placeGlassPopup 会把面板放到平移后的锚点上/下方）。
     val density = LocalDensity.current
     val windowSize = LocalWindowInfo.current.containerSize
     val topInset = WindowInsets.statusBars.getTop(density)
     val bottomInset = WindowInsets.navigationBars.getBottom(density)
     val gapPx = with(density) { 8.dp.roundToPx() }
     val marginPx = with(density) { 12.dp.roundToPx() }
-    var anchorOffset by remember(message.id) { mutableStateOf(IntOffset.Zero) }
-    var anchorLaidOut by remember(message.id) { mutableStateOf(false) }
-    fun computeAnchorOffset(press: Offset): IntOffset {
-        val host = hostCoordinates
-        val bubble = bubbleBounds
-        if (host == null || bubble == IntRect.Zero) {
-            return IntOffset(press.x.roundToInt(), press.y.roundToInt())
-        }
-        val estMenuHeightPx = with(density) {
+    var measuredMenuHeightPx by remember(message.id, menuActions.size) { mutableIntStateOf(0) }
+    val estMenuHeightPx = if (measuredMenuHeightPx > 0) {
+        measuredMenuHeightPx
+    } else {
+        with(density) {
             (44.dp * menuActions.size + 16.dp).coerceAtMost(416.dp).roundToPx()
         }
-        val aboveTop = bubble.top - gapPx - estMenuHeightPx
-        val belowTop = bubble.bottom + gapPx
-        val fitsAbove = aboveTop >= topInset + marginPx
-        val fitsBelow = belowTop + estMenuHeightPx <= windowSize.height - bottomInset - marginPx
-        val spaceAbove = bubble.top - topInset
-        val spaceBelow = windowSize.height - bottomInset - bubble.bottom
-        val useAbove = fitsAbove || (!fitsBelow && spaceAbove >= spaceBelow)
-        val minY = topInset + marginPx
-        val maxY = (windowSize.height - bottomInset - marginPx - estMenuHeightPx).coerceAtLeast(minY)
-        val anchorY = (if (useAbove) aboveTop else belowTop).coerceIn(minY, maxY)
-        val anchorX = if (message.isMe) bubble.right else bubble.left
-        val hostPos = host.positionInWindow()
-        return IntOffset(
-            (anchorX - hostPos.x).roundToInt(),
-            (anchorY - hostPos.y).roundToInt(),
-        )
+    }
+    val placeAbove = remember(bubbleBounds, estMenuHeightPx, windowSize, topInset, bottomInset) {
+        if (bubbleBounds == IntRect.Zero) {
+            true
+        } else {
+            val aboveTop = bubbleBounds.top - gapPx - estMenuHeightPx
+            val belowTop = bubbleBounds.bottom + gapPx
+            val fitsAbove = aboveTop >= topInset + marginPx
+            val fitsBelow = belowTop + estMenuHeightPx <= windowSize.height - bottomInset - marginPx
+            val spaceAbove = bubbleBounds.top - topInset
+            val spaceBelow = windowSize.height - bottomInset - bubbleBounds.bottom
+            fitsAbove || (!fitsBelow && spaceAbove >= spaceBelow)
+        }
+    }
+    val menuGapDp = with(density) {
+        val px = if (placeAbove) -(estMenuHeightPx + gapPx) else (bubbleBounds.height + gapPx)
+        px.toDp()
     }
     val latestOnTextLongPress by rememberUpdatedState(onTextLongPress)
     val latestOnMenuClosed by rememberUpdatedState(onMenuClosed)
@@ -384,14 +381,7 @@ internal fun BubbleActionMenuHost(
                                 r.bottom.roundToInt(),
                             )
                         }
-                        val newAnchor = computeAnchorOffset(down.position)
-                        if (newAnchor != anchorOffset) {
-                            anchorLaidOut = false
-                            anchorOffset = newAnchor
-                        } else {
-                            // 同一条消息同一位置再次长按：锚点已经在位，无需等待重新布局。
-                            anchorLaidOut = true
-                        }
+
                         if (onSelectableText) {
                             // 文本区：不消费任何指针事件，让 SelectionContainer 正常建立选区；
                             // 长按超时立即通知文本气泡全选当前消息文本（选区高亮 + 手柄），
@@ -421,9 +411,7 @@ internal fun BubbleActionMenuHost(
         // cornerRadius 与展开面板一致（24dp，start==end）→ 不会出现负圆角。
         Box(
             modifier = Modifier
-                .offset { anchorOffset }
-                .size(1.dp)
-                .onGloballyPositioned { anchorLaidOut = true }
+                .matchParentSize()
                 .glassPopupAnchor(anchor = menuAnchor, cornerRadius = 24.dp, floating = true),
         )
         content()
@@ -433,7 +421,8 @@ internal fun BubbleActionMenuHost(
                 actions = menuActions,
                 show = show,
                 anchor = menuAnchor,
-                anchorLaidOut = anchorLaidOut,
+                menuGap = menuGapDp,
+                onMenuMeasured = { size -> measuredMenuHeightPx = size.height.roundToInt() },
                 isMe = message.isMe,
                 onDismiss = { show = false; latestOnMenuClosed?.invoke() },
                 onAction = { action ->
@@ -521,7 +510,8 @@ private fun MiuixBubbleMenu(
     actions: List<MessageMenuAction>,
     show: Boolean,
     anchor: GlassPopupAnchor,
-    anchorLaidOut: Boolean,
+    menuGap: androidx.compose.ui.unit.Dp,
+    onMenuMeasured: (androidx.compose.ui.geometry.Size) -> Unit,
     isMe: Boolean,
     onDismiss: () -> Unit,
     onAction: (MessageMenuAction) -> Unit,
@@ -546,8 +536,8 @@ private fun MiuixBubbleMenu(
     }
     // 长按后 show 变 true：先等一帧，让 1dp 锚点 Box 移动到本次长按点并完成测量上报，
     // 再交给页面级宿主用 GlassTransformPopup 从手指点展开（预测性返回跟手收缩回手指点）。
-    LaunchedEffect(show, anchorLaidOut) {
-        if (!show || !anchorLaidOut) return@LaunchedEffect
+    LaunchedEffect(show) {
+        if (!show) return@LaunchedEffect
         withFrameNanos { }
         glassMenu?.show(
             owner = menuOwner,
@@ -556,6 +546,8 @@ private fun MiuixBubbleMenu(
             backdrop = pageBackdrop,
             onDismiss = onDismiss,
             horizontalAlignment = if (isMe) Alignment.End else Alignment.Start,
+            gap = menuGap,
+            onMeasured = onMenuMeasured,
         )
     }
 }
