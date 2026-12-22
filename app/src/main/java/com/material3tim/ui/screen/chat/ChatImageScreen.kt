@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import android.view.Window
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -112,6 +113,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.material3tim.R
 import com.material3tim.data.source.AppDataSources
 import com.material3tim.ui.LocalUiMode
@@ -200,18 +204,25 @@ fun ChatImageScreen(
     val navigator = LocalNavigator.current
     val context = LocalContext.current
     val hostView = LocalView.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     // 进入图片详情页默认隐藏系统状态栏（沉浸式全屏，图片延伸到状态栏区域）；退出时恢复。
     // 只隐藏状态栏、不隐藏导航栏，也不影响 TIM 其它页面。
-    DisposableEffect(hostView, context) {
-        val window = runCatching {
+    //
+    // NavDisplay 退出转场期间会继续保留旧页面组合，转场结束才触发 onDispose；只靠 onDispose
+    // 恢复会让聊天页状态栏延迟整个转场时长才出现。这里改跟随 NavEntry 生命周期（LocalLifecycleOwner
+    // 即当前导航条目的生命周期）：图片页一 ON_PAUSE（被弹出/被新页覆盖）立即请求显示状态栏，
+    // 回到图片页 ON_RESUME 再隐藏；onDispose 仅作兜底。每次调用都重新取 WindowInsetsControllerCompat，
+    // 并在 show 后 requestApplyInsets 让聊天页顶栏立刻拿到状态栏 inset。
+    DisposableEffect(hostView, context, lifecycleOwner) {
+        var savedBehavior: Int? = null
+        fun viewerWindow(): Window? = runCatching {
             hostView.context.findViewerActivity()?.window ?: context.findViewerActivity()?.window
         }.getOrNull()
-        val controller = window?.let { w ->
-            runCatching { WindowCompat.getInsetsController(w, w.decorView) }.getOrNull()
-        }
-        val previousBehavior = controller?.let { c -> runCatching { c.systemBarsBehavior }.getOrNull() }
-        if (controller != null) {
+        fun hideStatusBar() {
+            val window = viewerWindow() ?: return
             runCatching {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                if (savedBehavior == null) savedBehavior = controller.systemBarsBehavior
                 controller.systemBarsBehavior =
                     WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 controller.hide(WindowInsetsCompat.Type.statusBars())
@@ -222,13 +233,33 @@ fun ChatImageScreen(
                 )
             }
         }
-        onDispose {
-            if (controller != null) {
-                runCatching {
-                    controller.show(WindowInsetsCompat.Type.statusBars())
-                    if (previousBehavior != null) controller.systemBarsBehavior = previousBehavior
-                }
+        fun showStatusBar() {
+            val window = viewerWindow() ?: return
+            runCatching {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                // 先还原交互行为再 show，避免退出瞬间仍带着 transient 行为导致恢复滞后。
+                savedBehavior?.let { controller.systemBarsBehavior = it }
+                controller.show(WindowInsetsCompat.Type.statusBars())
+                window.decorView.requestApplyInsets()
+            }.onFailure {
+                Log.w(
+                    "Material3Tim",
+                    "image viewer: show status bar failed: ${it.javaClass.simpleName} ${it.message}",
+                )
             }
+        }
+        hideStatusBar()
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> hideStatusBar()
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> showStatusBar()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            showStatusBar()
         }
     }
     val scope = rememberCoroutineScope()
