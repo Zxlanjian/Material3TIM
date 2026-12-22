@@ -11,6 +11,9 @@ import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.DropdownMenuPopupPositionProvider
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -36,7 +39,12 @@ private class BubbleRectPositionProvider(
     private val anchorRect: IntRect,
     private val alignToEnd: Boolean,
 ) : DropdownMenuPopupPositionProvider {
-    override val transformOrigin: TransformOrigin = TransformOrigin(0.5f, 0.5f)
+    // 呼出/消失缩放围绕气泡对应边缘：菜单在气泡上方 → 从菜单底边（贴近气泡）展开；下方 → 顶边。
+    // 用 snapshot state 让 material3 的 graphicsLayer 在 calculatePosition 更新后取到新 origin。
+    private var originX by mutableFloatStateOf(0.5f)
+    private var originY by mutableFloatStateOf(0.5f)
+    override val transformOrigin: TransformOrigin
+        get() = TransformOrigin(originX, originY)
 
     override fun calculatePosition(
         anchorBounds: IntRect,
@@ -51,14 +59,18 @@ private class BubbleRectPositionProvider(
         val aboveTop = anchorRect.top - gap - popupH
         val belowTop = anchorRect.bottom + gap
         val maxTop = (windowSize.height - popupH - margin).coerceAtLeast(margin)
+        val above = aboveTop >= margin
         val top = when {
-            aboveTop >= margin -> aboveTop
+            above -> aboveTop
             belowTop + popupH <= windowSize.height - margin -> belowTop
             else -> belowTop.coerceIn(margin, maxTop)
         }
         val rawLeft = if (alignToEnd) anchorRect.right - popupW else anchorRect.left
         val maxLeft = (windowSize.width - popupW - margin).coerceAtLeast(margin)
         val left = rawLeft.coerceIn(margin, maxLeft)
+        originY = if (top + popupH <= anchorRect.top + gap) 1f else 0f
+        val anchorCenterX = (anchorRect.left + anchorRect.right) / 2f
+        originX = if (popupW > 0) ((anchorCenterX - left) / popupW).coerceIn(0f, 1f) else 0.5f
         return IntOffset(left, top)
     }
 }
