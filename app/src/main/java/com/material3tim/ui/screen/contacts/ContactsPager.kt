@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -207,14 +208,17 @@ private val pinyinBoundaries: List<Pair<Int, Char>> by lazy {
 /**
  * 索引条占用宽度：列表内容左右两侧各留这么多，保证左右留白对称且不遮住索引条。
  *
- * 索引条本体宽 28dp + 2dp 右边距，字母/顶部图标居中（距屏幕右缘 16dp），15dp 图标
- * 最左到右缘 23.5dp，24dp 留白刚好容纳可见内容；索引条透明触摸区略宽于留白，不占布局。
+ * 索引条本体宽 24dp + 2dp 右边距，字母/顶部图标居中（距屏幕右缘 14dp），13dp 图标
+ * 最左到右缘 20.5dp，24dp 留白刚好容纳可见内容；索引条触摸区宽 24dp，不占布局。
  */
 internal val IndexBarReservedEnd = 24.dp
 
-private val IndexBarWidth = 28.dp
-private val IndexBarItemHeight = 18.dp
-private val IndexBarBubbleSize = 56.dp
+private val IndexBarWidth = 24.dp
+private val IndexBarItemHeight = 14.dp
+private val IndexBarTopIconSize = 13.dp
+private val IndexBarBubbleSize = 48.dp
+private val IndexBarBubbleIconSize = 24.dp
+private val IndexBarBubbleGap = 4.dp
 
 /**
  * 右侧字母索引条：顶部特殊图标（联系人页 ♡ 特别关心 / 群成员页 群主管理员）+ 字母，
@@ -248,8 +252,9 @@ internal fun ContactsIndexBar(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val itemHeightPx = with(density) { IndexBarItemHeight.toPx() }
+    var barHeightPx by remember { mutableIntStateOf(0) }
     val bubbleTextStyle = remember(textStyle) {
-        textStyle.copy(fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        textStyle.copy(fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold)
     }
     // 只在索引条作用域内读取列表高亮状态，避免滚动时整页重组。
     val activeEntry = active()
@@ -261,6 +266,9 @@ internal fun ContactsIndexBar(
     Box(
         modifier = modifier
             .width(IndexBarWidth)
+            // 按条目数 wrap content 高度（不铺满列表），由调用方 align(CenterEnd) 在右侧留白内垂直居中。
+            .height(IndexBarItemHeight * entries.size)
+            .onSizeChanged { barHeightPx = it.height }
             .pointerInput(entries) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -315,7 +323,7 @@ internal fun ContactsIndexBar(
                 ) {
                     val tint = if (isActive) activeColor else inactiveColor
                     if (entry == null) {
-                        topIcon(tint, 15.dp)
+                        topIcon(tint, IndexBarTopIconSize)
                     } else {
                         Text(
                             text = entry.toString(),
@@ -335,10 +343,14 @@ internal fun ContactsIndexBar(
                 .align(Alignment.Center)
                 .offset {
                     val index = bubbleIndex.coerceAtLeast(0)
-                    val centerY = (index + 0.5f) * itemHeightPx
-                    val totalHeight = entries.size * itemHeightPx
+                    val totalHeight = if (barHeightPx > 0) {
+                        barHeightPx.toFloat()
+                    } else {
+                        entries.size * itemHeightPx
+                    }
+                    val centerY = (index + 0.5f) * (totalHeight / entries.size)
                     IntOffset(
-                        x = -46.dp.roundToPx(),
+                        x = -(IndexBarWidth / 2f + IndexBarBubbleGap + IndexBarBubbleSize / 2f).roundToPx(),
                         y = (centerY - totalHeight / 2f).roundToInt(),
                     )
                 },
@@ -352,7 +364,7 @@ internal fun ContactsIndexBar(
             ) {
                 val bubbleEntry = entries.getOrNull(bubbleIndex)
                 if (bubbleEntry == null) {
-                    topIcon(bubbleContentColor, 28.dp)
+                    topIcon(bubbleContentColor, IndexBarBubbleIconSize)
                 } else {
                     Text(
                         text = bubbleEntry.toString(),
