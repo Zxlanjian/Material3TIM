@@ -29,16 +29,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.material3tim.R
@@ -100,6 +105,9 @@ internal fun GroupFilesMiuix(
     val scrollBehavior = MiuixScrollBehavior()
     // Phase 2b：页面级 Glass 采样 backdrop（关闭模糊/无 runtime shader 时为 null → 纯色回退）。
     val backdrop = rememberPageBackdrop(enableBlur)
+    val density = LocalDensity.current
+    // 管理模式底部操作栏改为叠在列表之上（让列表能滚到顶栏后方），用实测高度给列表留底部 padding。
+    var manageBarHeightPx by remember { mutableIntStateOf(0) }
 
     CompositionLocalProvider(LocalPageBackdrop provides backdrop) {
     Scaffold(
@@ -148,6 +156,37 @@ internal fun GroupFilesMiuix(
                         }
                     }
                 },
+                bottomContent = {
+                    // 面包屑 + 搜索栏固定顶栏底部（bottomContent）：列表不再被 Column padding 顶在顶栏下方，
+                    // 滚动时列表项穿到顶栏后方供 GlassTopAppBar 渐进模糊采样（与首页搜索栏同款）。
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        GroupFilesBreadcrumbMiuix(state = state, onBack = onBack)
+                        // 与首页消息列表顶部一致的 Miuix 搜索栏（InputField 胶囊）。
+                        InputField(
+                            query = state.searchQuery,
+                            onQueryChange = state::updateSearchQuery,
+                            label = stringResource(R.string.group_files_search_hint),
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = MiuixIcons.Symbol.Search.toImageVector(),
+                                    contentDescription = null,
+                                    tint = colorScheme.onSurfaceContainerHigh,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .padding(start = 16.dp, end = 8.dp),
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp)
+                                .padding(top = 4.dp, bottom = 6.dp),
+                            onSearch = { },
+                            enabled = true,
+                            expanded = false,
+                            onExpandedChange = { },
+                        )
+                    }
+                },
             )
         },
         popupHost = { },
@@ -168,106 +207,102 @@ internal fun GroupFilesMiuix(
                     },
                 ),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = innerPadding.calculateTopPadding()),
-            ) {
-                GroupFilesBreadcrumbMiuix(state = state, onBack = onBack)
-                // 与首页消息列表顶部一致的 Miuix 搜索栏（InputField 胶囊）。
-                InputField(
-                    query = state.searchQuery,
-                    onQueryChange = state::updateSearchQuery,
-                    label = stringResource(R.string.group_files_search_hint),
-                    leadingIcon = {
-                        Icon(
-                            imageVector = MiuixIcons.Symbol.Search.toImageVector(),
-                            contentDescription = null,
-                            tint = colorScheme.onSurfaceContainerHigh,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .padding(start = 16.dp, end = 8.dp),
-                        )
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
-                        .padding(top = 4.dp, bottom = 6.dp),
-                    onSearch = { },
-                    enabled = true,
-                    expanded = false,
-                    onExpandedChange = { },
+            val listBottomPadding = 16.dp + with(density) { manageBarHeightPx.toDp() }
+            when {
+                state.searchQuery.isNotBlank() -> GroupFilesSearchContentMiuix(
+                    state = state,
+                    nestedScrollConnection = scrollBehavior.nestedScrollConnection,
+                    topPadding = innerPadding.calculateTopPadding(),
+                    bottomPadding = listBottomPadding,
                 )
-                Box(modifier = Modifier.weight(1f)) {
-                    when {
-                        state.searchQuery.isNotBlank() -> GroupFilesSearchContentMiuix(state = state)
-                        !state.sourceAvailable -> GroupFilesEmptyMiuix(
-                            text = stringResource(R.string.group_files_host_only),
+
+                !state.sourceAvailable -> GroupFilesStatusBox(innerPadding.calculateTopPadding()) {
+                    GroupFilesEmptyMiuix(
+                        text = stringResource(R.string.group_files_host_only),
+                    )
+                }
+
+                state.loading && state.entries.isEmpty() -> GroupFilesStatusBox(innerPadding.calculateTopPadding()) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        // Miuix 标准 loading。
+                        InfiniteProgressIndicator(
+                            modifier = Modifier.size(48.dp),
+                            size = 48.dp,
                         )
-                        state.loading && state.entries.isEmpty() -> Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            // Miuix 标准 loading。
-                            InfiniteProgressIndicator(
-                                modifier = Modifier.size(48.dp),
-                                size = 48.dp,
-                            )
-                        }
-                        state.error != null && state.entries.isEmpty() -> GroupFilesErrorMiuix(
-                            message = state.error.orEmpty(),
-                            onRetry = onRefresh,
+                    }
+                }
+
+                state.error != null && state.entries.isEmpty() -> GroupFilesStatusBox(innerPadding.calculateTopPadding()) {
+                    GroupFilesErrorMiuix(
+                        message = state.error.orEmpty(),
+                        onRetry = onRefresh,
+                    )
+                }
+
+                state.entries.isEmpty() -> GroupFilesStatusBox(innerPadding.calculateTopPadding()) {
+                    GroupFilesEmptyMiuix(
+                        text = stringResource(R.string.group_files_empty),
+                    )
+                }
+
+                else -> LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .nestedScroll(scrollBehavior.nestedScrollConnection),
+                    contentPadding = PaddingValues(
+                        start = 12.dp,
+                        end = 12.dp,
+                        // 首项让出顶栏（含面包屑 + 搜索栏 bottomContent）高度；滚动时列表穿到顶栏后方。
+                        top = innerPadding.calculateTopPadding() + 4.dp,
+                        bottom = listBottomPadding,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(state.folders, key = { "folder_${state.entryKey(it)}" }) { entry ->
+                        GroupFilesFolderRowMiuix(
+                            state = state,
+                            entry = entry,
+                            onClick = { onOpenFolder(entry) },
                         )
-                        state.entries.isEmpty() -> GroupFilesEmptyMiuix(
-                            text = stringResource(R.string.group_files_empty),
-                        )
-                        else -> LazyColumn(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .nestedScroll(scrollBehavior.nestedScrollConnection),
-                            contentPadding = PaddingValues(
-                                start = 12.dp,
-                                end = 12.dp,
-                                top = 4.dp,
-                                bottom = 16.dp,
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            items(state.folders, key = { "folder_${state.entryKey(it)}" }) { entry ->
-                                GroupFilesFolderRowMiuix(
-                                    state = state,
-                                    entry = entry,
-                                    onClick = { onOpenFolder(entry) },
-                                )
+                    }
+                    items(state.files, key = { "file_${state.entryKey(it)}" }) { entry ->
+                        GroupFilesFileRowMiuix(state = state, entry = entry)
+                    }
+                    if (!state.isEnd) {
+                        item(key = "load_more") {
+                            LaunchedEffect(state.entries.size) {
+                                state.loadMore()
                             }
-                            items(state.files, key = { "file_${state.entryKey(it)}" }) { entry ->
-                                GroupFilesFileRowMiuix(state = state, entry = entry)
-                            }
-                            if (!state.isEnd) {
-                                item(key = "load_more") {
-                                    LaunchedEffect(state.entries.size) {
-                                        state.loadMore()
-                                    }
-                                    Box(
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (state.loadingMore) {
+                                    LinearProgressIndicator(
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 10.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (state.loadingMore) {
-                                            LinearProgressIndicator(
-                                                modifier = Modifier
-                                                    .width(96.dp)
-                                                    .height(4.dp),
-                                            )
-                                        }
-                                    }
+                                            .width(96.dp)
+                                            .height(4.dp),
+                                    )
                                 }
                             }
                         }
                     }
                 }
-                if (state.manageMode) {
+            }
+            if (state.manageMode) {
+                // 管理操作栏叠在列表底部（实测高度给列表留 bottom padding），
+                // 不再插在 Column 里阻断列表穿顶栏。
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .onSizeChanged { manageBarHeightPx = it.height },
+                ) {
                     GroupFilesManageBarMiuix(state = state)
                 }
             }
@@ -277,33 +312,59 @@ internal fun GroupFilesMiuix(
     GroupFilesDialogsMiuix(state = state, backdrop = backdrop)
 }
 
+/** 顶栏下方的整页状态占位（加载/空/错误等），不参与列表穿顶栏结构。 */
+@Composable
+private fun GroupFilesStatusBox(topPadding: Dp, content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(top = topPadding),
+    ) {
+        content()
+    }
+}
+
 /** 群文件搜索（Miuix）：结果按文件行样式显示。 */
 @Composable
-private fun GroupFilesSearchContentMiuix(state: GroupFilesState) {
+private fun GroupFilesSearchContentMiuix(
+    state: GroupFilesState,
+    nestedScrollConnection: NestedScrollConnection,
+    topPadding: Dp,
+    bottomPadding: Dp,
+) {
     when {
-        state.searchLoading && state.searchResults.isEmpty() -> Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center,
-        ) {
-            InfiniteProgressIndicator(
-                modifier = Modifier.size(48.dp),
-                size = 48.dp,
+        state.searchLoading && state.searchResults.isEmpty() -> GroupFilesStatusBox(topPadding) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                InfiniteProgressIndicator(
+                    modifier = Modifier.size(48.dp),
+                    size = 48.dp,
+                )
+            }
+        }
+        state.searchError != null && state.searchResults.isEmpty() -> GroupFilesStatusBox(topPadding) {
+            GroupFilesErrorMiuix(
+                message = state.searchError.orEmpty(),
+                onRetry = { state.updateSearchQuery(state.searchQuery) },
             )
         }
-        state.searchError != null && state.searchResults.isEmpty() -> GroupFilesErrorMiuix(
-            message = state.searchError.orEmpty(),
-            onRetry = { state.updateSearchQuery(state.searchQuery) },
-        )
-        state.searchResults.isEmpty() -> GroupFilesEmptyMiuix(
-            text = stringResource(R.string.group_files_search_empty),
-        )
+        state.searchResults.isEmpty() -> GroupFilesStatusBox(topPadding) {
+            GroupFilesEmptyMiuix(
+                text = stringResource(R.string.group_files_search_empty),
+            )
+        }
         else -> LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(nestedScrollConnection),
             contentPadding = PaddingValues(
                 start = 12.dp,
                 end = 12.dp,
-                top = 4.dp,
-                bottom = 16.dp,
+                // 搜索列表同样穿顶栏：首项让出顶栏（含底部搜索栏）高度，滚动时供渐进模糊采样。
+                top = topPadding + 4.dp,
+                bottom = bottomPadding,
             ),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {

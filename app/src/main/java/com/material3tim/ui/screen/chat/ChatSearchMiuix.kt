@@ -122,6 +122,21 @@ internal fun ChatSearchMiuix(
                             )
                         }
                     },
+                    bottomContent = {
+                        // 搜索框 + 分类条固定顶栏底部（与首页搜索栏同款 bottomContent）：
+                        // 结果列表不再被 Column padding 挡在顶栏下方，滚动时列表项可穿到顶栏后方，
+                        // GlassTopAppBar 的 progressive texture blur 才能采样到真实内容。
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            ChatSearchFieldMiuix(
+                                keyword = keyword,
+                                onKeywordChange = onKeywordChange,
+                            )
+                            ChatSearchCategoriesMiuix(
+                                selected = category,
+                                onSelect = onCategoryChange,
+                            )
+                        }
+                    },
                 )
             },
             popupHost = { },
@@ -142,24 +157,39 @@ internal fun ChatSearchMiuix(
                         },
                     ),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = innerPadding.calculateTopPadding())
-                        .imePadding(),
-                ) {
-                    ChatSearchFieldMiuix(
-                        keyword = keyword,
-                        onKeywordChange = onKeywordChange,
-                    )
-                    ChatSearchCategoriesMiuix(
-                        selected = category,
-                        onSelect = onCategoryChange,
-                    )
+                if (state is ChatSearchUiState.Results) {
+                    // 结果列表全屏铺开（首项用 contentPadding 让出顶栏高度），滚动时列表项穿到顶栏
+                    // （含搜索框/分类 bottomContent）后方，供 GlassTopAppBar 渐进模糊采样。
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .imePadding()
+                            .scrollEndHaptic()
+                            .overScrollVertical()
+                            .nestedScroll(scrollBehavior.nestedScrollConnection),
+                        contentPadding = PaddingValues(
+                            start = innerPadding.calculateStartPadding(layoutDirection) + 12.dp,
+                            end = innerPadding.calculateEndPadding(layoutDirection) + 12.dp,
+                            top = innerPadding.calculateTopPadding() + 4.dp,
+                            bottom = navigationBarPadding + 24.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        overscrollEffect = null,
+                    ) {
+                        items(state.messages, key = { it.id }) { message ->
+                            ChatSearchResultRowMiuix(
+                                message = message,
+                                onClick = { onOpenMessage(message) },
+                            )
+                        }
+                    }
+                } else {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
+                            .fillMaxSize()
+                            .padding(top = innerPadding.calculateTopPadding())
+                            .imePadding(),
                     ) {
                         when (state) {
                             ChatSearchUiState.Idle -> {
@@ -211,31 +241,7 @@ internal fun ChatSearchMiuix(
                                 ChatSearchHintMiuix(stringResource(R.string.chat_search_host_only))
                             }
 
-                            is ChatSearchUiState.Results -> {
-                                LazyColumn(
-                                    state = listState,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .scrollEndHaptic()
-                                        .overScrollVertical()
-                                        .nestedScroll(scrollBehavior.nestedScrollConnection),
-                                    contentPadding = PaddingValues(
-                                        start = innerPadding.calculateStartPadding(layoutDirection) + 12.dp,
-                                        end = innerPadding.calculateEndPadding(layoutDirection) + 12.dp,
-                                        top = 4.dp,
-                                        bottom = navigationBarPadding + 24.dp,
-                                    ),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    overscrollEffect = null,
-                                ) {
-                                    items(state.messages, key = { it.id }) { message ->
-                                        ChatSearchResultRowMiuix(
-                                            message = message,
-                                            onClick = { onOpenMessage(message) },
-                                        )
-                                    }
-                                }
-                            }
+                            else -> Unit
                         }
                     }
                 }
