@@ -1,8 +1,10 @@
 package com.material3tim.ui.screen.chat
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -12,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Log
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -33,6 +36,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
@@ -97,12 +101,16 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.material3tim.BuildConfig
 import com.material3tim.R
 import com.material3tim.data.source.AppDataSources
@@ -156,6 +164,13 @@ private const val LongImageAspectThreshold = 0.45f
 /** 长图分块解码的目标显示高度（像素）：单块解码位图高度不超过 ~2048，避免超 GPU 纹理上限。 */
 private const val LongImageChunkDisplayHeight = 1024
 
+/** 从 ComposeView 的 ContextWrapper 链（宿主模式下是 ModuleContext）解到宿主 Activity。 */
+private tailrec fun Context.findViewerActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findViewerActivity()
+    else -> null
+}
+
 /** 菜单项（文案 + 图标 + 是否可用 + 点击动作）。 */
 private data class ImageViewerMenuEntry(
     val label: String,
@@ -183,6 +198,38 @@ fun ChatImageScreen(
 ) {
     val navigator = LocalNavigator.current
     val context = LocalContext.current
+    val hostView = LocalView.current
+    // 进入图片详情页默认隐藏系统状态栏（沉浸式全屏，图片延伸到状态栏区域）；退出时恢复。
+    // 只隐藏状态栏、不隐藏导航栏，也不影响 TIM 其它页面。
+    DisposableEffect(hostView, context) {
+        val window = runCatching {
+            hostView.context.findViewerActivity()?.window ?: context.findViewerActivity()?.window
+        }.getOrNull()
+        val controller = window?.let { w ->
+            runCatching { WindowCompat.getInsetsController(w, w.decorView) }.getOrNull()
+        }
+        val previousBehavior = controller?.let { c -> runCatching { c.systemBarsBehavior }.getOrNull() }
+        if (controller != null) {
+            runCatching {
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.statusBars())
+            }.onFailure {
+                Log.w(
+                    "Material3Tim",
+                    "image viewer: hide status bar failed: ${it.javaClass.simpleName} ${it.message}",
+                )
+            }
+        }
+        onDispose {
+            if (controller != null) {
+                runCatching {
+                    controller.show(WindowInsetsCompat.Type.statusBars())
+                    if (previousBehavior != null) controller.systemBarsBehavior = previousBehavior
+                }
+            }
+        }
+    }
     val scope = rememberCoroutineScope()
     val uiMode = LocalUiMode.current
     val imageLabel = stringResource(R.string.chat_image_message)
@@ -201,8 +248,14 @@ fun ChatImageScreen(
     var zoomed by remember { mutableStateOf(false) }
     var resetToken by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
-    // 图片内容区避让系统状态栏，避免顶部内容与状态栏图标重叠。
-    val statusBarTopPx = WindowInsets.statusBars.getTop(density)
+    // 详情页隐藏状态栏后 statusBars inset 会归零：顶栏保留最小顶部间距并避开挖孔，避免按钮贴屏幕顶。
+    // 状态栏可见（未隐藏成功或从边缘临时拉出）时沿用原 inset。
+    val statusBarTopInsetPx = WindowInsets.statusBars.getTop(density)
+    val minTopBarInsetPx = maxOf(
+        WindowInsets.displayCutout.getTop(density),
+        with(density) { 12.dp.roundToPx() },
+    )
+    val topBarExtraTopPx = (minTopBarInsetPx - statusBarTopInsetPx).coerceAtLeast(0)
     val screenWidthPx = with(density) {
         LocalConfiguration.current.screenWidthDp.dp.roundToPx()
     }
@@ -447,10 +500,8 @@ fun ChatImageScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
-                    // 图片内容从状态栏下方开始（状态栏区域保持纯黑底），长图滚动与 Fit 视口随可用区域收缩。
-                    .padding(top = with(density) { statusBarTopPx.toDp() })
-                    .clipToBounds(),
+                    .clipToBounds()
+                    .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
             ) {
                 HorizontalPager(
                     state = pagerState,
@@ -470,11 +521,7 @@ fun ChatImageScreen(
                             onToggleChrome = { chromeVisible = !chromeVisible },
                             onShowChrome = { chromeVisible = true },
                             onLongPress = { position, currentSavePath ->
-                                // 手势坐标相对内容区（已扣除状态栏），菜单锚点在根 Box 需补回顶部 inset。
-                                pressOffset = IntOffset(
-                                    position.x.roundToInt(),
-                                    (position.y + statusBarTopPx).roundToInt(),
-                                )
+                                pressOffset = IntOffset(position.x.roundToInt(), position.y.roundToInt())
                                 menuEntry = entry
                                 menuSavePath = currentSavePath
                                 menuVisible = true
@@ -519,6 +566,7 @@ fun ChatImageScreen(
                             ),
                         )
                         .statusBarsPadding()
+                        .padding(top = with(density) { topBarExtraTopPx.toDp() })
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
