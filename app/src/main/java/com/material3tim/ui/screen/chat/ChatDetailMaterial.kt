@@ -117,6 +117,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.contextmenu.builder.item
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuDropdownProvider
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.selection.rememberSelectionState
 import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
@@ -254,6 +256,7 @@ import com.material3tim.ui.component.material.OffsetAnchoredExpressiveMenu
 import com.material3tim.ui.component.material.expressiveToggleButtonColors
 import com.material3tim.ui.component.SuperEmojiAnimation
 import com.material3tim.ui.component.NoOpTextToolbar
+import com.material3tim.ui.component.NoOpTextContextMenuProvider
 import com.material3tim.ui.component.SystemFaceAnimation
 import com.material3tim.ui.component.DataLineAvatar
 import com.material3tim.ui.component.ime.ChatImeController
@@ -2116,7 +2119,13 @@ private fun TextBubbleMaterial(
             } else {
                 Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
                     // 隐藏系统文本选择工具栏（复制/朗读浮条），复制走消息长按菜单。
-                    CompositionLocalProvider(LocalTextToolbar provides NoOpTextToolbar) {
+                    // Compose 1.13 默认启用新 context menu：SelectionContainer 改读
+                    // LocalTextContextMenu*Provider（不再读 LocalTextToolbar），需同时提供空实现。
+                    CompositionLocalProvider(
+                        LocalTextToolbar provides NoOpTextToolbar,
+                        LocalTextContextMenuToolbarProvider provides NoOpTextContextMenuProvider,
+                        LocalTextContextMenuDropdownProvider provides NoOpTextContextMenuProvider,
+                    ) {
                         SelectionContainer(
                             state = selectionState,
                             modifier = Modifier.onGloballyPositioned {
@@ -2242,6 +2251,8 @@ private fun InlinePartsBubbleMaterial(
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.ui.platform.LocalUriHandler provides uriHandler,
             LocalTextToolbar provides NoOpTextToolbar,
+            LocalTextContextMenuToolbarProvider provides NoOpTextContextMenuProvider,
+            LocalTextContextMenuDropdownProvider provides NoOpTextContextMenuProvider,
         ) {
             Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
                 SelectionContainer(
@@ -2347,6 +2358,8 @@ private fun MultiPartBubbleMaterial(
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.ui.platform.LocalUriHandler provides uriHandler,
             LocalTextToolbar provides NoOpTextToolbar,
+            LocalTextContextMenuToolbarProvider provides NoOpTextContextMenuProvider,
+            LocalTextContextMenuDropdownProvider provides NoOpTextContextMenuProvider,
         ) {
             SelectionContainer(state = selectionState) {
             Column(
