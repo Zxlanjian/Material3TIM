@@ -48,6 +48,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -69,11 +70,13 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.material3tim.R
 import com.material3tim.data.model.ChatMessage
 import com.material3tim.data.model.ChatMessageType
 import com.material3tim.data.model.FileKind
+import com.material3tim.data.repository.ChatCustomizationStore
 import com.material3tim.ui.component.material.ExpressiveScaffold
 import com.material3tim.ui.component.material.TonalCard
 import com.material3tim.ui.component.material.TopBarBackButton
@@ -106,6 +109,11 @@ internal fun ChatSearchMaterial(
     val surface = MaterialTheme.colorScheme.surfaceContainer
     val backdrop = rememberSurfaceBackdrop(enableBlur, surface)
     val layoutDirection = LocalLayoutDirection.current
+    val chatCustom by ChatCustomizationStore.state.collectAsState()
+    // 「消息页搜索跟随卡片滑动」开关同步控制查找聊天记录页：开启时搜索框与分类随列表滚动。
+    val followListSearch = chatCustom.homeSearchFollowList
+    // 跟随模式下首项滚出屏幕会被回收，再次滑回时不能重复触发自动聚焦/弹键盘。
+    var autoFocusHandled by remember { mutableStateOf(false) }
     ExpressiveScaffold(
         topBar = {
             Column(
@@ -133,14 +141,17 @@ internal fun ChatSearchMaterial(
                         WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
                     ),
                 )
-                ChatSearchFieldMaterial(
-                    keyword = keyword,
-                    onKeywordChange = onKeywordChange,
-                )
-                ChatSearchCategoriesMaterial(
-                    selected = category,
-                    onSelect = onCategoryChange,
-                )
+                // 固定模式：搜索框+分类固定顶栏底部；跟随模式下搜索框与分类移入列表首项，顶栏只保留标题+返回（渐进模糊带仍包住顶栏）。
+                if (!followListSearch) {
+                    ChatSearchFieldMaterial(
+                        keyword = keyword,
+                        onKeywordChange = onKeywordChange,
+                    )
+                    ChatSearchCategoriesMaterial(
+                        selected = category,
+                        onSelect = onCategoryChange,
+                    )
+                }
             }
         },
         contentWindowInsets = WindowInsets.safeDrawing.only(
@@ -160,7 +171,96 @@ internal fun ChatSearchMaterial(
                     },
                 ),
         ) {
-            if (state is ChatSearchUiState.Results) {
+            if (followListSearch) {
+                // 跟随模式：搜索框 + 分类与各状态共用同一个 LazyColumn，首项 key 稳定，
+                // 状态切换或结果刷新时输入焦点与键盘不会丢失；滚动时首项随结果一起滑出。
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .imePadding(),
+                    contentPadding = PaddingValues(
+                        start = innerPadding.calculateStartPadding(layoutDirection) + 16.dp,
+                        end = innerPadding.calculateEndPadding(layoutDirection) + 16.dp,
+                        top = innerPadding.calculateTopPadding() + 4.dp,
+                        bottom = 24.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    item(key = "chat_search_header") {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            ChatSearchFieldMaterial(
+                                keyword = keyword,
+                                onKeywordChange = onKeywordChange,
+                                horizontalPadding = 0.dp,
+                                autoFocus = !autoFocusHandled,
+                                onAutoFocused = { autoFocusHandled = true },
+                            )
+                            ChatSearchCategoriesMaterial(
+                                selected = category,
+                                onSelect = onCategoryChange,
+                                horizontalPadding = 0.dp,
+                            )
+                        }
+                    }
+                    when (val current = state) {
+                        is ChatSearchUiState.Results -> items(current.messages, key = { it.id }) { message ->
+                            ChatSearchResultRowMaterial(
+                                message = message,
+                                onClick = { onOpenMessage(message) },
+                            )
+                        }
+
+                        ChatSearchUiState.Idle -> item(key = "chat_search_status") {
+                            ChatSearchFollowHintMaterial(stringResource(R.string.chat_search_idle))
+                        }
+
+                        ChatSearchUiState.Loading -> item(key = "chat_search_status") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 64.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator()
+                            }
+                        }
+
+                        ChatSearchUiState.Empty -> item(key = "chat_search_status") {
+                            ChatSearchFollowHintMaterial(
+                                stringResource(
+                                    if (category == ChatSearchCategory.ALL) {
+                                        R.string.chat_search_record_empty
+                                    } else {
+                                        R.string.chat_search_category_empty
+                                    },
+                                ),
+                            )
+                        }
+
+                        ChatSearchUiState.Failed -> item(key = "chat_search_status") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 64.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.chat_search_failed),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                TextButton(onClick = onRetry) {
+                                    Text(stringResource(R.string.chat_search_retry))
+                                }
+                            }
+                        }
+
+                        ChatSearchUiState.HostOnly -> item(key = "chat_search_status") {
+                            ChatSearchFollowHintMaterial(stringResource(R.string.chat_search_host_only))
+                        }
+                    }
+                }
+            } else if (state is ChatSearchUiState.Results) {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
@@ -246,20 +346,26 @@ internal fun ChatSearchMaterial(
 private fun ChatSearchFieldMaterial(
     keyword: String,
     onKeywordChange: (String) -> Unit,
+    horizontalPadding: Dp = 16.dp,
+    autoFocus: Boolean = true,
+    onAutoFocused: () -> Unit = {},
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    // 进页面自动聚焦并弹出键盘，省一次点击。
+    // 进页面自动聚焦并弹出键盘，省一次点击；跟随模式下只在首次进入时触发。
     LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
-        keyboardController?.show()
+        if (autoFocus) {
+            onAutoFocused()
+            focusRequester.requestFocus()
+            keyboardController?.show()
+        }
     }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = horizontalPadding, vertical = 8.dp)
             .height(44.dp),
         shape = RoundedCornerShape(50),
         color = colorScheme.surfaceContainerHigh,
@@ -326,12 +432,13 @@ private fun ChatSearchFieldMaterial(
 private fun ChatSearchCategoriesMaterial(
     selected: ChatSearchCategory,
     onSelect: (ChatSearchCategory) -> Unit,
+    horizontalPadding: Dp = 16.dp,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = horizontalPadding),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         ChatSearchCategory.entries.forEach { item ->
@@ -652,6 +759,23 @@ private fun ChatSearchLinkPreviewMaterial(info: ChatSearchLinkInfo) {
             contentDescription = null,
             tint = colorScheme.onSurfaceVariant,
             modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+/** 跟随模式下列表内状态提示：不占满高度，避免 LazyColumn 首项滚动异常。 */
+@Composable
+private fun ChatSearchFollowHintMaterial(text: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 64.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
