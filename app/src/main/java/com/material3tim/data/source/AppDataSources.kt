@@ -68,6 +68,12 @@ interface ChatSource {
 
     /** 群成员角色映射（用于消息发送者「群主/管理员」徽标）；失败 null。IO 线程调用。 */
     fun loadGroupMemberRoles(chatId: String): Map<String, GroupMemberRole>? = null
+
+    /**
+     * 群聊自己在该群的成员信息（群名片优先）：优先读成员缓存，不额外阻塞内核；
+     * 缓存缺失时触发后台刷新并返回 null。独立 App 默认 null。IO 线程调用。
+     */
+    fun loadSelfGroupMember(chatId: String): ChatMember? = null
 }
 
 /** @ 目标：[isAll]=true 表示 @全体成员（[uid] 为空）。[display] 是插入到文本里的「@昵称 」片段。 */

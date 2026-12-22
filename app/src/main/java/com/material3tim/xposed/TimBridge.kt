@@ -13727,6 +13727,37 @@ internal object TimBridge {
     }
 
     /**
+     * 群聊自己在该群的成员信息（群名片优先）：复用群成员缓存，不额外阻塞内核；
+     * 缓存缺失/过期时由 [groupMembersFast] 触发后台刷新并通过 MEMBERS 事件回填。IO 线程调用。
+     */
+    fun loadSelfGroupMember(chatId: String): ChatMember? {
+        if (!isHost) return null
+        return runCatching {
+            val meta = (chatMeta[chatId] ?: ensureChatContext(chatId))
+                ?: return@runCatching null
+            if (!meta.isGroup) return@runCatching null
+            val groupCode = groupCodeFor(chatId)
+                ?: meta.groupCode
+                ?: chatId.split('_').getOrNull(2)?.toLongOrNull()
+                ?: 0L
+            if (groupCode == 0L) return@runCatching null
+            val me = groupMembersFast(groupCode).firstOrNull { it.isMe }
+            Log.i(
+                TAG,
+                "name: selfGroupMember chat=$chatId group=$groupCode found=${me != null} " +
+                    "value=${me?.name.orEmpty()}",
+            )
+            me
+        }.getOrElse { t ->
+            Log.w(
+                TAG,
+                "name: selfGroupMember failed chat=$chatId: ${t.javaClass.simpleName} ${t.message}",
+            )
+            null
+        }
+    }
+
+    /**
      * 群消息发送者身份映射（用于「群主/管理员」徽标）。
      * 复用管理操作/成员缓存，不额外发网络请求；失败返回 null。
      */
@@ -26366,6 +26397,9 @@ internal class TimChatSource : ChatSource {
 
     override fun loadGroupMemberRoles(chatId: String): Map<String, GroupMemberRole>? =
         TimBridge.loadGroupMemberRoles(chatId)
+
+    override fun loadSelfGroupMember(chatId: String): ChatMember? =
+        TimBridge.loadSelfGroupMember(chatId)
 }
 
 /** 宿主里的真实好友/联系人数据源。 */
