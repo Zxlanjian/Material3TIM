@@ -1,5 +1,8 @@
 package com.material3tim.ui.screen.profile
 
+import com.material3tim.ui.component.miuix.rememberMiuixScaffoldContentPadding
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.add
@@ -64,6 +67,7 @@ internal fun ChannelsMiuix(
                     isContentScrolled = false,
                     backdrop = backdrop,
                     scrollBehavior = scrollBehavior,
+                    expandable = false,
                     navigationIcon = {
                         if (onBack != null) HyperBackIcon(onClick = onBackAction)
                     },
@@ -86,14 +90,28 @@ internal fun ChannelsMiuix(
             contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout)
                 .only(WindowInsetsSides.Horizontal),
         ) { innerPadding ->
-            ChannelWebContent(
+            val contentPadding = rememberMiuixScaffoldContentPadding(innerPadding, extraBottom = bottomPadding)
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(bottom = bottomPadding),
-                controller = controller,
-                onBack = onBack,
-            )
+                    .then(
+                        if (backdrop != null) {
+                            Modifier
+                                .layerBackdrop(backdrop)
+                                .background(colorScheme.surface)
+                        } else {
+                            Modifier.background(colorScheme.surface)
+                        },
+                    ),
+            ) {
+                ChannelWebContent(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(contentPadding),
+                    controller = controller,
+                    onBack = onBack,
+                )
+            }
         }
     }
 }
