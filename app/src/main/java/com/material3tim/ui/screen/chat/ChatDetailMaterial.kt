@@ -2933,20 +2933,20 @@ private fun SystemMessageMaterial(text: String, onClick: (() -> Unit)? = null) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp)
-            .then(
-                if (onClick != null) {
-                    Modifier.clickable { onClick() }
-                } else {
-                    Modifier
-                },
-            ),
+            .padding(vertical = 2.dp),
         contentAlignment = Alignment.Center,
     ) {
+        val shape = RoundedCornerShape(50)
         Surface(
-            shape = RoundedCornerShape(50),
+            shape = shape,
             color = MaterialTheme.colorScheme.surfaceContainerHighest,
             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            // 点击区与 ripple 都限制在整颗灰字胶囊内（含文字内边距），不再让整行空白矩形可点。
+            modifier = if (onClick != null) {
+                Modifier.clip(shape).clickable { onClick() }
+            } else {
+                Modifier
+            },
         ) {
             Text(
                 text = text,

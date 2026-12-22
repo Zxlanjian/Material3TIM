@@ -2879,20 +2879,22 @@ private fun SystemMessageMiuix(text: String, onClick: (() -> Unit)? = null) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp)
-            .then(
-                if (onClick != null) {
-                    Modifier.clickable { onClick() }
-                } else {
-                    Modifier
-                },
-            ),
+            .padding(vertical = 2.dp),
         contentAlignment = Alignment.Center,
     ) {
+        val shape = RoundedCornerShape(50)
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(colorScheme.surfaceContainerHigh),
+                .clip(shape)
+                .background(colorScheme.surfaceContainerHigh)
+                // 点击区与 ripple 都限制在整颗灰字胶囊内（含文字内边距），不再让整行空白矩形可点。
+                .then(
+                    if (onClick != null) {
+                        Modifier.clickable { onClick() }
+                    } else {
+                        Modifier
+                    },
+                ),
         ) {
             Text(
                 text = text,
