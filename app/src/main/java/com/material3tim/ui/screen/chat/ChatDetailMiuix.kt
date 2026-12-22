@@ -2161,7 +2161,7 @@ private fun MultiPartBubbleMiuix(
                             1.4f
                         }
                         // 长截图：保持宽度、限制高度，顶部对齐 + 按宽采样只解顶部区域（避免细条/超纹理上限）。
-                        val isLongPart = !emojiPart && rawRatio < 0.6f
+                        val isLongPart = !emojiPart && rawRatio < 0.45f
                         val ratio = if (emojiPart) rawRatio.coerceIn(0.5f, 2f) else rawRatio.coerceIn(0.6f, 1.8f)
                         val longMaxHeight = remember(screenHeightDp) {
                             minOf(280f, screenHeightDp * 0.4f).coerceAtLeast(120f).dp
@@ -2289,7 +2289,7 @@ private fun ImageBubbleMiuix(
         else -> 1.4f
     }
     // 长截图：保持 220dp 宽度、高度封顶，顶部对齐展示（完整内容点开详情页看）。
-    val isLongImage = rawRatio < 0.6f
+    val isLongImage = rawRatio < 0.45f
     val ratio = rawRatio.coerceIn(0.6f, 1.8f)
     val screenHeightDp = LocalConfiguration.current.screenHeightDp.toFloat()
     val longMaxHeight = remember(screenHeightDp) {

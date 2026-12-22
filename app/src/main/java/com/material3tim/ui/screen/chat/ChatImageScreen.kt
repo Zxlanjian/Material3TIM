@@ -149,7 +149,7 @@ private const val ViewerMaxDecodePixels = 12_000_000L
 private const val ViewerHardMaxDecodePixels = 20_000_000L
 
 /** 长图判定阈值：宽/高 < 0.6（与聊天页气泡缩略图一致）。 */
-private const val LongImageAspectThreshold = 0.6f
+private const val LongImageAspectThreshold = 0.45f
 
 /** 长图分块解码的目标显示高度（像素）：单块解码位图高度不超过 ~2048，避免超 GPU 纹理上限。 */
 private const val LongImageChunkDisplayHeight = 1024
@@ -743,6 +743,7 @@ private fun ChatImagePage(
             imageBounds = null
             return@LaunchedEffect
         }
+        imageBounds = null
         val decoded = withContext(Dispatchers.IO) { decodeImageBounds(displayPath) }
         if (decoded != null) {
             imageBounds = decoded

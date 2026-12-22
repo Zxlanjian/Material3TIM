@@ -5,13 +5,15 @@ import com.material3tim.data.model.ChatMessage
 import com.material3tim.data.model.ChatMessageType
 import com.material3tim.data.model.ChatPartKind
 import com.material3tim.ui.navigation3.Route
-import kotlin.math.abs
 
 /** 聊天页点击图片时的统一入口（参数：目标消息、parts 下标；单图消息传 -1）。 */
 internal val LocalChatImageLauncher =
     compositionLocalOf<((ChatMessage, Int) -> Unit)?> { null }
 
-/** 同一发送者连续图片（含单条多图消息展开）组成查看器分页列表，避免跨发送者/系统提示误串。 */
+/**
+ * 图片查看器分页列表：收集当前聊天记录里全部图片条目（所有发送者、按消息顺序；
+ * 多图消息的每个图片 part 各占一项），打开任意图片都能左右滑动浏览全部图片。
+ */
 internal fun buildChatImageRoute(
     messages: List<ChatMessage>,
     target: ChatMessage,
@@ -28,52 +30,44 @@ internal fun buildChatImageRoute(
         elementId = fallbackElementId,
     )
     if (!enableGallery || fallbackPath.isNullOrBlank()) return fallback
-    val entries = collectSenderImageEntries(messages, target)
+    val entries = collectAllImageEntries(messages)
     if (entries.isEmpty()) return fallback
     val foundIndex = entries.indexOfFirst {
         it.messageId == target.id && it.partIndex == targetPartIndex
-    }.let { if (it >= 0) it else entries.indexOfFirst { it.imagePath == fallbackPath } }
+    }.let { exact ->
+        if (exact >= 0) {
+            exact
+        } else {
+            entries.indexOfFirst {
+                it.messageId == target.id && it.elementId == fallbackElementId
+            }.let { byElement ->
+                if (byElement >= 0) byElement else entries.indexOfFirst { it.imagePath == fallbackPath }
+            }
+        }
+    }
     if (foundIndex < 0) return fallback
-    val cappedStart = (foundIndex - 40).coerceAtLeast(0)
-    val cappedEnd = (foundIndex + 40).coerceAtMost(entries.lastIndex)
-    val trimmed = entries.subList(cappedStart, cappedEnd + 1)
-    val initialIndex = (foundIndex - cappedStart).coerceIn(0, trimmed.lastIndex)
-    val current = trimmed[initialIndex]
+    val current = entries[foundIndex]
     return Route.ChatImage(
         imagePath = current.imagePath,
         chatId = current.chatId,
         msgId = current.msgId,
         elementId = current.elementId,
-        gallery = trimmed,
-        initialIndex = initialIndex,
+        gallery = entries,
+        initialIndex = foundIndex,
     )
 }
 
-private fun chatSenderKey(message: ChatMessage): String = when {
-    message.isMe -> "me"
-    message.senderUid.isNotBlank() -> "uid:${message.senderUid}"
-    message.senderUin.isNotBlank() -> "uin:${message.senderUin}"
-    else -> "name:${message.senderName.trim()}"
-}
-
-private fun collectSenderImageEntries(
+/** 按消息顺序收集全部可查看图片：普通图片、表情图片（emojiImage/isEmojiImage）与贴图都纳入，系统表情/超级表情跳过。 */
+private fun collectAllImageEntries(
     messages: List<ChatMessage>,
-    target: ChatMessage,
 ): List<Route.ChatImageEntry> {
-    val anchor = messages.indexOfFirst { it.id == target.id }
-    if (anchor < 0) return emptyList()
-    val key = chatSenderKey(target)
-    var low = anchor
-    while (low > 0 && canJoinGallery(messages[low - 1], messages[low], key)) low--
-    var high = anchor
-    while (high < messages.lastIndex && canJoinGallery(messages[high], messages[high + 1], key)) high++
     val result = ArrayList<Route.ChatImageEntry>()
-    for (index in low..high) {
-        val message = messages[index]
+    for (message in messages) {
+        if (message.type == ChatMessageType.SYSTEM) continue
         if (message.parts.isNotEmpty()) {
             message.parts.forEachIndexed { partIndex, part ->
                 if (part.kind == ChatPartKind.IMAGE &&
-                    !part.isSystemFace && !part.isSuperEmoji && !part.emojiImage &&
+                    !part.isSystemFace && !part.isSuperEmoji &&
                     !part.imagePath.isNullOrBlank()
                 ) {
                     result += Route.ChatImageEntry(
@@ -87,7 +81,6 @@ private fun collectSenderImageEntries(
                 }
             }
         } else if (message.type == ChatMessageType.IMAGE &&
-            !message.isEmojiImage &&
             !message.imagePath.isNullOrBlank()
         ) {
             result += Route.ChatImageEntry(
@@ -101,13 +94,4 @@ private fun collectSenderImageEntries(
         }
     }
     return result
-}
-
-private fun canJoinGallery(previous: ChatMessage, current: ChatMessage, key: String): Boolean {
-    if (previous.type == ChatMessageType.SYSTEM || current.type == ChatMessageType.SYSTEM) return false
-    if (current.timeSeparator != null) return false
-    if (chatSenderKey(previous) != key) return false
-    if (previous.timestampMs == 0L || current.timestampMs == 0L) return true
-    val diff = abs(current.timestampMs - previous.timestampMs)
-    return diff < 5 * 60_000L
 }
