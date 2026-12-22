@@ -213,9 +213,17 @@ internal fun copyImageFileToClipboard(context: Context, file: File): Boolean {
     val mime = resolvedType
         ?.takeIf { it.startsWith("image/") && it != "image/*" }
         ?: guessImageMime(file)
+    // 兼容两类消费者：
+    // - 支持图片粘贴的应用/输入法读 item0.uri（image mime 保留）；
+    // - 只认文本的输入法（Gboard/讯飞等）要求 ClipDescription 含 text/plain 且 item 带 text，
+    //   否则粘贴按钮认为无内容可粘。这里用单个 item 同时携带 uri 与 URI 文本：
+    //   读 item0.text / coerceToText 的输入法能粘出 URI 文本，进输入框后被
+    //   looksLikeClipboardImageUriPaste 拦截并转成待发送图片，形成闭环；
+    //   若拆成两个 item，部分消费者（TextView/Compose 粘贴循环）会把 URI 文本拼两遍。
+    val uriText = uri.toString()
     val clip = ClipData(
-        ClipDescription("Material3Tim Image", arrayOf("image/*", mime)),
-        ClipData.Item(uri),
+        ClipDescription("Material3Tim Image", arrayOf("image/*", mime, "text/plain")),
+        arrayListOf(ClipData.Item(uriText, null, null, uri)),
     )
     val clipboard = runCatching {
         context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -236,10 +244,15 @@ internal fun copyImageFileToClipboard(context: Context, file: File): Boolean {
         (0 until d.mimeTypeCount).mapNotNull { i -> d.getMimeType(i) }
     }.orEmpty()
     val readUri = readBack?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
-    val verified = setOk && readBack != null && readBack.itemCount > 0 && readUri != null
+    val readText = readBack?.let { clip ->
+        (0 until clip.itemCount).firstNotNullOfOrNull { i -> clip.getItemAt(i)?.text?.toString() }
+    }
+    val verified = setOk && readBack != null && readBack.itemCount > 0 && readUri != null &&
+        readText == uriText
     Log.i(
         ClipLogTag,
-        "clip: copyFile uri=$uri mime=$mime set=$setOk readback=$verified desc=$desc readUri=$readUri",
+        "clip: copyFile uri=$uri mime=$mime set=$setOk readback=$verified desc=$desc " +
+            "items=${readBack?.itemCount ?: 0} readUri=$readUri readText=$readText",
     )
     return verified
 }
