@@ -544,16 +544,19 @@ private fun ChatDetailContent(
     val onRequestNewerMessages: () -> Unit = { scope.launch { loadNewerPage() } }
 
     // 静默加载一页更早历史（不经过下拉刷新 UI，不产生下拉动画）。
+    // 桥返回的是累计更早列表，但 UI 的 olderMessages 可能还含 loadHistoryAround 并入的片段，
+    // 所以这里合并去重，并按「是否带来新 id」判断是否还有更早消息。
     suspend fun loadOlderPage(quiet: Boolean): Boolean {
         if (!liveMessages || isLoadingOlder || !hasMoreOlder) return false
         isLoadingOlder = true
         val older = withContext(Dispatchers.IO) {
             AppDataSources.messageSource?.loadOlderMessages(chat.id)
         }
-        val grew = older != null && older.isNotEmpty() && older.size > olderMessages.size
+        val existingIds = olderMessages.asSequence().map { it.id }.toHashSet()
+        val newCount = older.orEmpty().count { it.id !in existingIds }
         when {
             older == null -> hasMoreOlder = false
-            older.isEmpty() || older.size == olderMessages.size -> {
+            newCount == 0 -> {
                 hasMoreOlder = false
                 if (!quiet && olderMessages.isNotEmpty()) {
                     android.widget.Toast.makeText(
@@ -563,10 +566,10 @@ private fun ChatDetailContent(
                     ).show()
                 }
             }
-            else -> olderMessages = older
+            else -> olderMessages = mergeOlderMessages(olderMessages, older)
         }
         isLoadingOlder = false
-        return grew
+        return newCount > 0
     }
 
     val onLoadOlder: () -> Unit = {
@@ -843,9 +846,11 @@ private fun ChatDetailContent(
                         val next = withContext(Dispatchers.IO) {
                             AppDataSources.messageSource?.loadOlderMessages(chat.id, count = 100)
                         }
+                        val merged = mergeOlderMessages(allOlder, next.orEmpty())
                         when {
-                            next == null || next.isEmpty() || next.size == allOlder.size -> exhausted = true
-                            else -> allOlder = next
+                            next == null || next.isEmpty() || merged.size == allOlder.size ->
+                                exhausted = true
+                            else -> allOlder = merged
                         }
                         found = allOlder.containsTarget() || baseMessages.containsTarget()
                         guard++
@@ -2624,6 +2629,23 @@ private fun extractRecallReeditDraft(message: ChatMessage): Pair<String, List<Pe
         }
     }
     return text.toString() to images
+}
+
+/** 合并两批更早历史（桥返回的累计列表 / loadHistoryAround 片段），按 id 去重并保持升序。 */
+internal fun mergeOlderMessages(
+    existing: List<ChatMessage>,
+    incoming: List<ChatMessage>,
+): List<ChatMessage> {
+    if (incoming.isEmpty()) return existing
+    // 同 id 以 incoming 为准（桥重新映射后的图片/视频路径更新）。
+    val byId = LinkedHashMap<String, ChatMessage>(existing.size + incoming.size)
+    existing.forEach { byId[it.id] = it }
+    incoming.forEach { byId[it.id] = it }
+    return byId.values.sortedWith(
+        compareBy<ChatMessage> { it.timestampMs }
+            .thenBy { it.seq }
+            .thenBy { it.id },
+    )
 }
 
 /**

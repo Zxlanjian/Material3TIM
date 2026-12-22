@@ -5172,10 +5172,16 @@ internal object TimBridge {
                 }
             }
             // 初始化「加载更早消息」的游标：本页最早一条的 seq（已存在则不动，避免轮询把游标冲掉）。
+            val minSeq = mapped.mapNotNull { it.sortTime.takeIf { seq -> seq > 0L } }.minOrNull() ?: 0L
             if (olderStates[chatId] == null) {
-                val minSeq = mapped.mapNotNull { it.sortTime.takeIf { seq -> seq > 0L } }.minOrNull() ?: 0L
                 olderStates[chatId] = OlderState(nextSeq = minSeq)
             }
+            val maxSeq = mapped.mapNotNull { it.sortTime.takeIf { seq -> seq > 0L } }.maxOrNull() ?: 0L
+            Log.i(
+                TAG,
+                "history: latest chat=$chatId n=${messages.size} minSeq=$minSeq maxSeq=$maxSeq " +
+                    "nextSeq=${olderStates[chatId]?.nextSeq ?: 0L}",
+            )
             if (verboseDebugLogs) Log.i(TAG, "loadMessages($chatId): ${messages.size} msgs")
             resolveReplyPreviews(chatId, messages)
         } catch (t: Throwable) {
@@ -5186,7 +5192,8 @@ internal object TimBridge {
 
     /**
      * 按 seq 直接取目标消息附近的一段历史（点击引用跳转到很早的消息时用，避免逐页翻）。
-     * 返回升序消息列表；同时把该段并入 olderStates 缓存，方便后续继续向上加载。
+     * 返回升序消息列表；纯无状态：不改 olderStates 的分页游标/缓存，避免跳转后
+     * 「加载更早消息」从旧锚点继续而跳过最新页与旧锚点之间的整段历史。
      */
     fun loadHistoryAround(chatId: String, seq: Long, count: Int = 60): List<ChatMessage>? {
         if (!isHost || seq <= 0L) return null
@@ -5216,13 +5223,13 @@ internal object TimBridge {
             method.invoke(service, contact, seq + 1, count, true, callback)
             latch.await(2_500L, TimeUnit.MILLISECONDS)
             if (records.isEmpty()) {
-                Log.i(TAG, "loadHistoryAround($chatId, $seq): err=$errCode count=0")
+                Log.i(TAG, "history: around chat=$chatId seq=$seq +0 minSeq=0 maxSeq=0 (stateless) err=$errCode")
                 return null
             }
             // 2004000 之类的 err 在 TIM 上可能只是「没有更早/更晚的消息」，但 callback 仍带回了一批记录，
             // 用于「查找聊天记录跳转」时不能直接当失败（否则定位不到目标消息）。
             if (errCode != 0) {
-                Log.i(TAG, "loadHistoryAround($chatId, $seq): err=$errCode but got ${records.size} records")
+                Log.i(TAG, "history: around chat=$chatId seq=$seq err=$errCode records=${records.size}")
             }
             val mapped = records.mapNotNull { record ->
                 record ?: return@mapNotNull null
@@ -5230,23 +5237,12 @@ internal object TimBridge {
                 if (recordSeq <= 0L || recordSeq > seq) null else mapMsgRecord(chatId, record)
             }.sortedWith(compareBy { it.sortTime })
             if (mapped.isEmpty()) return null
-            val existing = olderStates[chatId]
-            if (existing != null) {
-                val known = synchronized(existing.rawRecords) {
-                    existing.rawRecords.toList()
-                }.mapNotNull { r -> (invokeGetter(r, "getMsgId") as? Number)?.toLong() }
-                    .toHashSet()
-                val extras = records.filterNotNull().filter { record ->
-                    val id = (invokeGetter(record, "getMsgId") as? Number)?.toLong() ?: 0L
-                    id != 0L && id !in known
-                }
-                synchronized(existing.rawRecords) { existing.rawRecords.addAll(0, extras) }
-                val minSeq = mapped.minOf { it.sortTime }
-                if (existing.nextSeq <= 0L || existing.nextSeq > minSeq) {
-                    existing.nextSeq = minSeq
-                }
-            }
-            Log.i(TAG, "loadHistoryAround($chatId, $seq): ${mapped.size} msgs")
+            val minSeq = mapped.minOf { it.sortTime }
+            val maxSeq = mapped.maxOf { it.sortTime }
+            Log.i(
+                TAG,
+                "history: around chat=$chatId seq=$seq +${mapped.size} minSeq=$minSeq maxSeq=$maxSeq (stateless)",
+            )
             mapped.map { it.message.copy(timeSeparator = null) }
         } catch (t: Throwable) {
             Log.w(TAG, "loadHistoryAround failed: ${t.javaClass.simpleName} ${t.message}")
@@ -5357,7 +5353,7 @@ internal object TimBridge {
                 .sortedWith(compareBy { it.sortTime })
             if (older.isEmpty()) {
                 state.nextSeq = 0L
-                Log.i(TAG, "loadOlderMessages($chatId): no more")
+                Log.i(TAG, "history: older chat=$chatId cursor=$cursor +0 nextSeq=0 total=0 (no more)")
                 return cachedOlderMessages(chatId, state)
             }
             // 追加原始 record（按 msgId 去重），后续 reload 时重新 map 才能拿到下载后的图片路径。
@@ -5373,11 +5369,11 @@ internal object TimBridge {
             synchronized(state.rawRecords) { state.rawRecords.addAll(0, newRecords) }
             triggerMissingImageDownloads(chatId, records)
             state.nextSeq = older.minOf { it.sortTime }
+            val total = synchronized(state.rawRecords) { state.rawRecords.size }
             Log.i(
                 TAG,
-                "loadOlderMessages($chatId): +${older.size}, cachedRecords=" +
-                    synchronized(state.rawRecords) { state.rawRecords.size } +
-                    ", nextSeq=${state.nextSeq}",
+                "history: older chat=$chatId cursor=$cursor +${older.size} nextSeq=${state.nextSeq} " +
+                    "firstTs=${older.first().timestampMs} lastTs=${older.last().timestampMs} total=$total",
             )
             cachedOlderMessages(chatId, state)
         } catch (t: Throwable) {
