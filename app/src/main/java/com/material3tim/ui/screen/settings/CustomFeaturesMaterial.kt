@@ -179,14 +179,6 @@ fun CustomFeaturesMaterial(custom: ChatCustomizationState) {
                     },
                     {
                         SegmentedSwitchItem(
-                            title = stringResource(R.string.custom_panel_blur),
-                            summary = stringResource(R.string.custom_panel_blur_summary),
-                            checked = custom.panelProgressiveBlur,
-                            onCheckedChange = ChatCustomizationStore::setPanelProgressiveBlur,
-                        )
-                    },
-                    {
-                        SegmentedSwitchItem(
                             title = stringResource(R.string.custom_image_gallery_swipe),
                             summary = stringResource(R.string.custom_image_gallery_swipe_summary),
                             checked = custom.imageGallerySwipe,

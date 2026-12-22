@@ -352,7 +352,7 @@ internal fun ChatDetailMaterial(
     val groupedMessages = remember(messages) { groupChatMessages(messages) }
     val enableBlur = LocalEnableBlur.current
     val chatCustom = LocalChatCustomization.current
-    val composerBackdrop = rememberPageBackdrop(enableBlur && chatCustom.panelProgressiveBlur)
+    val composerBackdrop = rememberPageBackdrop(enableBlur)
     // 聊天页是否处于导航栈顶层：不在顶层（聊天记录/图片/资料页）时禁止记录滚动锚点、
     // 也禁止新消息自动滚动，否则隐藏期间的位置漂移会污染返回后的恢复锚点。
     val chatNavigator = LocalNavigator.current
@@ -995,9 +995,6 @@ internal fun ChatDetailMaterial(
                     // 预见性返回：面板内容下移+淡出；输入栏随面板一起下移。
                     panelBackProgress = { panelBackProgress.value },
                         imeInsetPx = imeInsetPx,
-                        panelSlotBackground = if (enableBlur && chatCustom.panelProgressiveBlur) {
-                            androidx.compose.ui.graphics.Color.Transparent
-                        } else null,
                             bandColor = MaterialTheme.colorScheme.surface,
                             reply = { target ->
                                 AnimatedReplyBar(target = target) { t ->

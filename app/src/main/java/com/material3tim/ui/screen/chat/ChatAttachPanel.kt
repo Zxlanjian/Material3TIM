@@ -82,7 +82,6 @@ import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.TabRowDefaults
 import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.basic.TabRowWithContour
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -342,10 +341,6 @@ internal fun ChatAttachPanelMiuix(
         stringResource(R.string.attach_page_more),
     )
 
-    // Phase 2f：附件面板内玻璃 Tab 采样聊天列表 backdrop（面板不在录制层内，无自采样）；
-    // 面板自身背景始终为不透明实色，关闭渐进模糊时 backdrop 为 null → 回退普通 TabRowWithContour。
-    val custom = LocalChatCustomization.current
-    val panelBackdrop = if (custom.panelProgressiveBlur) LocalChatComposerBackdrop.current else null
     val attachPanelShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
 
     Column(
@@ -429,42 +424,28 @@ internal fun ChatAttachPanelMiuix(
         // 之前自定义的 surfaceContainer / surfaceContainerHigh 在深色下与页面背景太接近，
         // 选中胶囊和容器会融为一体，默认配色对明暗主题都有足够对比。
         if (pages.size > 1) {
-            // 玻璃 Tab 直接采样聊天列表 backdrop（面板不在录制层内，无自采样）。
+            // 面板背景为不透明实色，Tab 使用原 TabRowWithContour（不再采样列表 backdrop）。
             Box(modifier = Modifier.fillMaxWidth()) {
-                if (panelBackdrop != null) {
-                    // backdrop 可用（模糊开启 + 设备支持 runtime shader）→ miuix-glass 分段玻璃 Tab。
-                    GlassSegmentedTabRow(
-                        tabs = pageTitles,
-                        selectedIndex = pagerState.currentPage,
-                        onSelect = { index ->
-                            scope.launch { pagerState.animateScrollToPage(index) }
-                        },
-                        backdrop = panelBackdrop,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
-                    // 回退：关闭模糊 / 设备不支持 runtime shader → 原 TabRowWithContour。
-                    // 容器 / 选中胶囊配色（明暗主题都保证三层可见）：
-                    // - 深色：页面背景 surface=#000000，容器 #242424，胶囊 #2D2D2D（不再与容器同色）
-                    // - 浅色：页面背景 #F7F7F7，容器 #E8E8E8，胶囊 #F7F7F7（还原原来的浅灰容器 + 白胶囊观感）
-                    val darkTheme = isInDarkTheme()
-                    val trackColor = colorScheme.surfaceContainerHigh
-                    val pillColor = if (darkTheme) colorScheme.surfaceContainerHighest else colorScheme.surface
-                    TabRowWithContour(
-                        tabs = pageTitles,
-                        selectedTabIndex = pagerState.currentPage,
-                        onTabSelected = { index ->
-                            scope.launch { pagerState.animateScrollToPage(index) }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = TabRowDefaults.tabRowColors(
-                            backgroundColor = trackColor,
-                            contentColor = colorScheme.onSurfaceVariantSummary,
-                            selectedBackgroundColor = pillColor,
-                            selectedContentColor = colorScheme.onSurface,
-                        ),
-                    )
-                }
+                // 容器 / 选中胶囊配色（明暗主题都保证三层可见）：
+                // - 深色：页面背景 surface=#000000，容器 #242424，胶囊 #2D2D2D（不再与容器同色）
+                // - 浅色：页面背景 #F7F7F7，容器 #E8E8E8，胶囊 #F7F7F7（还原原来的浅灰容器 + 白胶囊观感）
+                val darkTheme = isInDarkTheme()
+                val trackColor = colorScheme.surfaceContainerHigh
+                val pillColor = if (darkTheme) colorScheme.surfaceContainerHighest else colorScheme.surface
+                TabRowWithContour(
+                    tabs = pageTitles,
+                    selectedTabIndex = pagerState.currentPage,
+                    onTabSelected = { index ->
+                        scope.launch { pagerState.animateScrollToPage(index) }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = TabRowDefaults.tabRowColors(
+                        backgroundColor = trackColor,
+                        contentColor = colorScheme.onSurfaceVariantSummary,
+                        selectedBackgroundColor = pillColor,
+                        selectedContentColor = colorScheme.onSurface,
+                    ),
+                )
             }
         }
     }

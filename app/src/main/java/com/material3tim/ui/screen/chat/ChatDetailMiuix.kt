@@ -343,7 +343,7 @@ internal fun ChatDetailMiuix(
     val backdrop = rememberPageBackdrop(enableBlur)
     // 输入区叠层的独立采样源（只记录消息列表），见 ChatComposerPanel。
     val chatCustom = LocalChatCustomization.current
-    val composerBackdrop = rememberPageBackdrop(enableBlur && chatCustom.panelProgressiveBlur)
+    val composerBackdrop = rememberPageBackdrop(enableBlur)
     // 页面内容层长按菜单宿主状态：host 在 NavDisplay 子树内，返回手势优先关菜单。
     val glassMenu = remember { GlassMenuState() }
     // 聊天页顶栏始终是钉住的小标题（不展开大标题），scrollBehavior 只用于玻璃栏的滚动态样式。
@@ -1130,9 +1130,6 @@ internal fun ChatDetailMiuix(
         // 预见性返回：面板内容下移+淡出；输入栏随面板一起下移。
         panelBackProgress = { panelBackProgress.value },
             imeInsetPx = imeInsetPx,
-            panelSlotBackground = if (enableBlur && chatCustom.panelProgressiveBlur) {
-                androidx.compose.ui.graphics.Color.Transparent
-            } else null,
                         bandColor = MiuixTheme.colorScheme.surface,
                         reply = { target ->
                             AnimatedReplyBar(target = target) { t ->

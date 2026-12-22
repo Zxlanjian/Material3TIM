@@ -3,6 +3,7 @@ package com.material3tim.ui.screen.contacts
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -40,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,10 +62,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
 import com.material3tim.R
 import com.material3tim.data.model.ContactItem
+import com.material3tim.data.repository.ChatCustomizationStore
 import com.material3tim.ui.component.ChatAvatar
 import com.material3tim.ui.component.material.ExpressiveScaffold
 import com.material3tim.ui.component.material.OffsetAnchoredExpressiveMenu
 import com.material3tim.ui.component.material.SearchAppBar
+import com.material3tim.ui.component.material.SearchTopBarOnly
+import com.material3tim.ui.component.material.SearchBarInList
 import com.material3tim.ui.component.material.SegmentedColumn
 import com.material3tim.ui.component.material.SegmentedItem
 import com.material3tim.ui.component.material.SegmentedListItem
@@ -122,6 +127,9 @@ fun ContactsPagerMaterial(
     val navigator = LocalNavigator.current
     val scope = rememberCoroutineScope()
     val pinnedIds = remember(pinned) { pinned.map { it.id }.toSet() }
+    val chatCustom by ChatCustomizationStore.state.collectAsState()
+    // 「消息页搜索跟随卡片滑动」开关同步控制联系人页：开启时搜索栏作为列表首项跟随滚动。
+    val followListSearch = chatCustom.homeSearchFollowList
 
     val searchResults = if (searchText.isBlank()) {
         emptyList()
@@ -131,8 +139,10 @@ fun ContactsPagerMaterial(
     }
 
     // 列表槽位与 LazyColumn 实际 item 顺序一一对应，用于索引条定位与当前字母高亮。
-    val slots = remember(pinned, groups) {
+    val slots = remember(pinned, groups, followListSearch) {
         buildList {
+            // 搜索栏作为列表首项时整体下标后移 1（索引条定位与高亮按真实 item 下标计算）。
+            if (followListSearch) add("contacts_search_bar")
             add("special_entries")
             add("quick_entries")
             if (pinned.isNotEmpty()) {
@@ -180,91 +190,105 @@ fun ContactsPagerMaterial(
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }
 
+    // 搜索内容：顶栏搜索栏与列表首项搜索栏共用（与消息页同款）。
+    val contactsSearchContent: @Composable BoxScope.(Dp, () -> Unit) -> Unit = { bottomPadding, closeSearch ->
+        if (searchResults.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = 16.dp + bottomPadding + bottomInnerPadding),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(R.string.contacts_search_empty),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            LazyColumn(
+                state = searchListState,
+                modifier = Modifier
+                    .fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    bottom = 16.dp + bottomPadding + bottomInnerPadding,
+                ),
+            ) {
+                itemsIndexed(searchResults, key = { _, contact -> contact.id }) { index, contact ->
+                    SegmentedItem(index = index, count = searchResults.size) {
+                        ContactListRowMaterial(
+                            contact = contact,
+                            pinned = contact.id in pinnedIds,
+                            onClick = {
+                                closeSearch()
+                                navigator.push(Route.ContactDetail(contact.id))
+                            },
+                            onLongClick = { showPinToast(contact) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // 右上角加号菜单（顶栏两种形态共用）。
+    val contactsPlusActions: @Composable () -> Unit = {
+        Box(modifier = Modifier.trackPressPosition { plusMenuAnchor = it.round() }) {
+            IconButton(onClick = { plusMenuExpanded = true }) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = stringResource(R.string.contacts_add_friend),
+                )
+            }
+            OffsetAnchoredExpressiveMenu(
+                expanded = plusMenuExpanded,
+                onDismissRequest = { plusMenuExpanded = false },
+                anchorOffset = plusMenuAnchor,
+            ) {
+                ContactsPlusMenu.entries.forEachIndexed { index, entry ->
+                    DropdownMenuItem(
+                        text = { Text(stringResource(entry.labelRes)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = entry.icon,
+                                contentDescription = null,
+                                modifier = Modifier.size(MenuDefaults.LeadingIconSize),
+                            )
+                        },
+                        onClick = {
+                            plusMenuExpanded = false
+                            navigator.push(entry.route)
+                        },
+                    )
+                }
+            }
+        }
+    }
+
     ExpressiveScaffold(
         topBar = {
-            SearchAppBar(
-                snackbarHostState = snackbarHostState,
-                title = { Text(stringResource(R.string.contacts)) },
-                searchText = searchText,
-                onSearchTextChange = onSearchTextChange,
-                onClearClick = { onSearchTextChange("") },
-                actions = {
-                    Box(modifier = Modifier.trackPressPosition { plusMenuAnchor = it.round() }) {
-                        IconButton(onClick = { plusMenuExpanded = true }) {
-                            Icon(
-                                imageVector = Icons.Filled.Add,
-                                contentDescription = stringResource(R.string.contacts_add_friend),
-                            )
-                        }
-                        OffsetAnchoredExpressiveMenu(
-                            expanded = plusMenuExpanded,
-                            onDismissRequest = { plusMenuExpanded = false },
-                            anchorOffset = plusMenuAnchor,
-                        ) {
-                            ContactsPlusMenu.entries.forEachIndexed { index, entry ->
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(entry.labelRes)) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = entry.icon,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(MenuDefaults.LeadingIconSize),
-                                        )
-                                    },
-                                    onClick = {
-                                        plusMenuExpanded = false
-                                        navigator.push(entry.route)
-                                    },
-                                )
-                            }
-                        }
-                    }
-                },
-                scrollBehavior = scrollBehavior,
-                defaultContent = { _, _ -> },
-                alwaysCollapsedTopBar = true,
-                searchContent = { bottomPadding, closeSearch ->
-                    if (searchResults.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(bottom = 16.dp + bottomPadding + bottomInnerPadding),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.contacts_search_empty),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    } else {
-                        LazyColumn(
-                            state = searchListState,
-                            modifier = Modifier
-                                .fillMaxSize(),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                bottom = 16.dp + bottomPadding + bottomInnerPadding,
-                            ),
-                        ) {
-                            itemsIndexed(searchResults, key = { _, contact -> contact.id }) { index, contact ->
-                                SegmentedItem(index = index, count = searchResults.size) {
-                                    ContactListRowMaterial(
-                                        contact = contact,
-                                        pinned = contact.id in pinnedIds,
-                                        onClick = {
-                                            closeSearch()
-                                            navigator.push(Route.ContactDetail(contact.id))
-                                        },
-                                        onLongClick = { showPinToast(contact) },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                },
-            )
+            if (followListSearch) {
+                // 搜索栏移入列表首项后，顶栏只保留标题与加号菜单（与消息页同款）。
+                SearchTopBarOnly(
+                    title = { Text(stringResource(R.string.contacts)) },
+                    actions = contactsPlusActions,
+                )
+            } else {
+                SearchAppBar(
+                    snackbarHostState = snackbarHostState,
+                    title = { Text(stringResource(R.string.contacts)) },
+                    searchText = searchText,
+                    onSearchTextChange = onSearchTextChange,
+                    onClearClick = { onSearchTextChange("") },
+                    actions = contactsPlusActions,
+                    scrollBehavior = scrollBehavior,
+                    defaultContent = { _, _ -> },
+                    alwaysCollapsedTopBar = true,
+                    searchContent = contactsSearchContent,
+                )
+            }
         },
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
     ) { innerPadding ->
@@ -286,6 +310,19 @@ fun ContactsPagerMaterial(
                     bottom = 16.dp + bottomInnerPadding,
                 ),
             ) {
+                if (followListSearch) {
+                    // 搜索栏作为列表首项：跟随联系人卡片一起上下滑动，不再固定顶栏（与消息页同款）。
+                    item(key = "contacts_search_bar") {
+                        SearchBarInList(
+                            searchText = searchText,
+                            onSearchTextChange = onSearchTextChange,
+                            onClearClick = { onSearchTextChange("") },
+                            snackbarHostState = snackbarHostState,
+                            defaultContent = { _, _ -> },
+                            searchContent = contactsSearchContent,
+                        )
+                    }
+                }
                 item(key = "special_entries") {
                     ContactsSpecialSectionMaterial(onClick = { route -> navigator.push(route) })
                 }

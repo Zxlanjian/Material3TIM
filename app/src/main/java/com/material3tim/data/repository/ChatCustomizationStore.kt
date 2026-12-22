@@ -44,8 +44,6 @@ data class ChatCustomizationState(
     val bubbleColorEnabled: Boolean = false,
     val myBubbleColor: Int = 0,
     val otherBubbleColor: Int = 0,
-    /** 表情页 / 更多页背景渐进模糊（跟随全局顶栏底栏模糊开关）。 */
-    val panelProgressiveBlur: Boolean = true,
     /** 聊天页发送者昵称加粗 / 放大。 */
     val senderNameStyleEnabled: Boolean = false,
     val senderNameBold: Boolean = false,
@@ -99,7 +97,6 @@ object ChatCustomizationStore {
     private const val KEY_BUBBLE_COLOR_ENABLED = "chat_custom_bubble_color_enabled"
     private const val KEY_MY_BUBBLE_COLOR = "chat_custom_my_bubble_color"
     private const val KEY_OTHER_BUBBLE_COLOR = "chat_custom_other_bubble_color"
-    private const val KEY_PANEL_PROGRESSIVE_BLUR = "chat_custom_panel_progressive_blur"
     private const val KEY_SENDER_NAME_STYLE_ENABLED = "chat_custom_sender_name_style_enabled"
     private const val KEY_SENDER_NAME_BOLD = "chat_custom_sender_name_bold"
     private const val KEY_SENDER_NAME_SCALE = "chat_custom_sender_name_scale"
@@ -146,7 +143,6 @@ object ChatCustomizationStore {
             bubbleColorEnabled = p.getBoolean(KEY_BUBBLE_COLOR_ENABLED, false),
             myBubbleColor = p.getInt(KEY_MY_BUBBLE_COLOR, 0),
             otherBubbleColor = p.getInt(KEY_OTHER_BUBBLE_COLOR, 0),
-            panelProgressiveBlur = p.getBoolean(KEY_PANEL_PROGRESSIVE_BLUR, true),
             senderNameStyleEnabled = p.getBoolean(KEY_SENDER_NAME_STYLE_ENABLED, false),
             senderNameBold = p.getBoolean(KEY_SENDER_NAME_BOLD, false),
             senderNameScale = p.getFloat(KEY_SENDER_NAME_SCALE, 1f).coerceIn(0.8f, 1.6f),
@@ -199,8 +195,6 @@ object ChatCustomizationStore {
         update { putBoolean(KEY_BUBBLE_COLOR_ENABLED, value) }
     fun setMyBubbleColor(value: Int) = update { putInt(KEY_MY_BUBBLE_COLOR, value) }
     fun setOtherBubbleColor(value: Int) = update { putInt(KEY_OTHER_BUBBLE_COLOR, value) }
-    fun setPanelProgressiveBlur(value: Boolean) =
-        update { putBoolean(KEY_PANEL_PROGRESSIVE_BLUR, value) }
     fun setSenderNameStyleEnabled(value: Boolean) =
         update { putBoolean(KEY_SENDER_NAME_STYLE_ENABLED, value) }
     fun setSenderNameBold(value: Boolean) = update { putBoolean(KEY_SENDER_NAME_BOLD, value) }

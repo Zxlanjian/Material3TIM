@@ -6,8 +6,8 @@
     <string name="custom_section_appearance">界面与消息列表</string>
     <string name="custom_glass_menu_scroll">顶栏菜单上滑显示</string>
     <string name="custom_glass_menu_scroll_summary">开启模糊时，顶栏菜单圆形液态玻璃恢复 MIUIX 默认：内容上滑后才浮起显示</string>
-    <string name="custom_home_search_follow">消息页搜索跟随卡片滑动</string>
-    <string name="custom_home_search_follow_summary">搜索栏不再固定在顶栏，而是跟随消息卡片顶部一起上下滑动</string>
+    <string name="custom_home_search_follow">消息页/联系人页搜索跟随卡片滑动</string>
+    <string name="custom_home_search_follow_summary">搜索栏不再固定在顶栏，而是跟随消息卡片或联系人列表顶部一起上下滑动（消息页与联系人页同时生效）</string>
     <string name="custom_muted_badge_blue">免打扰气泡使用 MIUIX 蓝</string>
     <string name="custom_muted_badge_blue_summary">免打扰会话的未读气泡由灰色改为 MIUIX 蓝（#3482FF）</string>
     <string name="custom_muted_text_tone">免打扰会话文字灰度</string>
@@ -70,8 +70,6 @@
     <string name="custom_scale_value">字号缩放</string>
     <string name="custom_role_badge">管理员/群主头衔着色</string>
     <string name="custom_role_badge_summary">管理员头衔绿色、群主头衔金色</string>
-    <string name="custom_panel_blur">表情页/更多页背景渐进模糊</string>
-    <string name="custom_panel_blur_summary">跟随「启用顶栏和底栏的模糊效果」开关，为表情与附件面板增加渐进模糊背景</string>
     <string name="custom_forward_card_size">合并转发卡片大小</string>
     <string name="custom_emoji_height">自定义表情选择页高度</string>
     <string name="custom_emoji_height_summary">调整表情选择面板的展开高度（180–600dp）</string>
