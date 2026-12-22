@@ -11,14 +11,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
+import com.material3tim.data.model.ChatMessage
 import com.material3tim.data.repository.ChatCustomizationState
 import kotlin.math.roundToInt
 
 /** 聊天页子树共享的自定义配置（由 ChatDetailScreen 顶层注入；默认值即未开启任何自定义）。 */
 internal val LocalChatCustomization = staticCompositionLocalOf { ChatCustomizationState() }
 
-/** 点击「消息已撤回」灰条时尝试回到原消息（未找到则 Toast 失败）。 */
-internal val LocalRecalledTipClick = compositionLocalOf<(() -> Unit)?> { null }
+/** 点击「消息已撤回」灰条：传入灰条消息本身，页面据此区分自己撤回（恢复重编辑）与他人撤回（定位原消息）。 */
+internal val LocalRecalledTipClick = compositionLocalOf<((ChatMessage) -> Unit)?> { null }
 
 /** 自定义气泡底色对应的正文颜色：亮底深字、暗底白字，保证可读性。 */
 internal fun bubbleContentColorFor(container: Color): Color =

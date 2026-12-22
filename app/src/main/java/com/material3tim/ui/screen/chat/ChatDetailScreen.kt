@@ -71,6 +71,7 @@ import com.material3tim.data.model.SuperEmojiItem
 import com.material3tim.data.model.SystemFaceItem
 import com.material3tim.data.model.ChatMessageType
 import com.material3tim.data.model.ChatPartKind
+import com.material3tim.data.model.PendingImage
 import com.material3tim.data.model.cleanDisplayName
 import com.material3tim.data.repository.ChatRepository
 import com.material3tim.data.repository.ChatCustomizationStore
@@ -479,7 +480,13 @@ private fun ChatDetailContent(
     val chatCustomization by ChatCustomizationStore.state.collectAsState()
     val recalledOriginals = remember(chat.id) { mutableStateMapOf<Long, ChatMessage>() }
     var lastRecalledOriginalId by remember(chat.id) { mutableLongStateOf(0L) }
+    // 自己撤回的原消息：用于「点击撤回提示 → 恢复到输入框重新编辑」（与防撤回的他人消息分开存）。
+    val ownRecalledOriginals = remember(chat.id) { mutableStateMapOf<Long, ChatMessage>() }
+    val ownRecalledAt = remember(chat.id) { mutableStateMapOf<Long, Long>() }
+    var lastOwnRecalledId by remember(chat.id) { mutableLongStateOf(0L) }
     val recalledSnapshot = recalledOriginals.values.toList()
+    // LaunchedEffect 里要读最新的重编辑开关（事件收集不随开关重启）。
+    val latestCustomizationForRecall = rememberUpdatedState(chatCustomization)
     val messages = remember(
         baseMessages,
         localMessages,
@@ -964,6 +971,25 @@ private fun ChatDetailContent(
                         if (key != 0L) {
                             recalledOriginals[key] = original.copy(isRecalled = true)
                             lastRecalledOriginalId = key
+                        }
+                    }
+                    // 自己撤回：记录原消息，供点击「你撤回了一条消息」提示时恢复重新编辑。
+                    // 开启「撤回后重新编辑」才保存；撤回成功后 onRecallMessage 已保存的同 key 不覆盖。
+                    if (latestCustomizationForRecall.value.recallReedit) {
+                        hit.filter { it.isMe }.forEach { original ->
+                            val key = original.chatRecordMsgId.takeIf { it != 0L } ?: original.msgId
+                            if (key != 0L && key !in ownRecalledOriginals) {
+                                ownRecalledOriginals[key] = original
+                                ownRecalledAt[key] = System.currentTimeMillis()
+                                lastOwnRecalledId = key
+                                val draft = extractRecallReeditDraft(original)
+                                Log.i(
+                                    "Material3Tim",
+                                    "recall: saved own original from event msgId=$key " +
+                                        "type=${original.type} textLen=${draft.first.length} " +
+                                        "images=${draft.second.size}",
+                                )
+                            }
                         }
                     }
                 }
@@ -1463,10 +1489,6 @@ private fun ChatDetailContent(
                 android.widget.Toast.LENGTH_SHORT,
             ).show()
         } else {
-            val reeditText = message.content.ifBlank {
-                message.parts.filter { it.kind == ChatPartKind.TEXT }
-                    .joinToString("") { it.text }
-            }
             scope.launch {
                 val ok = withContext(Dispatchers.IO) {
                     AppDataSources.messageSource?.recallMessage(chat.id, msgId) ?: false
@@ -1480,14 +1502,21 @@ private fun ChatDetailContent(
                 ).show()
                 android.util.Log.i(
                     "Material3Tim",
-                    "recall: reedit msgId=$msgId ok=$ok len=${reeditText.length} " +
+                    "recall: recall own msgId=$msgId ok=$ok type=${message.type} " +
                         "switch=${chatCustomization.recallReedit}",
                 )
                 if (ok) {
-                    // 撤回后重新编辑：把原文本放回输入框，并通过 pendingImeWake 让输入栏聚焦后拉起 IME。
-                    if (chatCustomization.recallReedit && reeditText.isNotBlank()) {
-                        composer.onTextChange(reeditText)
-                        composer.requestImeWake()
+                    val draft = extractRecallReeditDraft(message)
+                    // 撤回后不直接写回输入框：保存原消息，等用户点击「你撤回了一条消息」提示再恢复重新编辑。
+                    if (chatCustomization.recallReedit) {
+                        ownRecalledOriginals[msgId] = message
+                        ownRecalledAt[msgId] = System.currentTimeMillis()
+                        lastOwnRecalledId = msgId
+                        android.util.Log.i(
+                            "Material3Tim",
+                            "recall: saved own original msgId=$msgId saved=${ownRecalledOriginals.size} " +
+                                "textLen=${draft.first.length} images=${draft.second.size}",
+                        )
                     }
                     // 内核撤回后稍等再刷新，确保消息列表反映「已撤回」状态（500→250ms）。
                     delay(250)
@@ -2229,7 +2258,64 @@ private fun ChatDetailContent(
                 composer.clearText()
             }
         }
-        val onRecalledTipClick: () -> Unit = {
+        /** 把保存的自己撤回原消息恢复到输入框（文本→输入框；图片→待发送图片预览条）并拉起键盘。 */
+        fun restoreOwnRecalledForReedit(targetId: Long, original: ChatMessage) {
+            val (text, images) = extractRecallReeditDraft(original)
+            if (text.isBlank() && images.isEmpty()) {
+                // 视频/文件/语音/系统表情等无法还原为可发送草稿：提示暂不支持，不写「图片」等占位文字。
+                Log.i(
+                    "Material3Tim",
+                    "recall: reedit unsupported msgId=$targetId type=${original.type}",
+                )
+                android.widget.Toast.makeText(
+                    context,
+                    context.getString(R.string.chat_recall_reedit_unsupported),
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+                return
+            }
+            // 恢复后消费掉，避免重复点击把同一张图片多次追加到待发送预览条。
+            ownRecalledOriginals.remove(targetId)
+            ownRecalledAt.remove(targetId)
+            if (lastOwnRecalledId == targetId) {
+                lastOwnRecalledId = ownRecalledOriginals.keys.lastOrNull() ?: 0L
+            }
+            if (text.isNotBlank()) composer.onTextChange(text)
+            if (images.isNotEmpty()) {
+                composer.addPendingImages(images)
+                composer.closePanels()
+            }
+            composer.requestImeWake()
+            val reeditKind = when {
+                text.isNotBlank() && images.isNotEmpty() -> "text+image"
+                images.isNotEmpty() -> "image"
+                else -> "text"
+            }
+            Log.i(
+                "Material3Tim",
+                "recall: reedit restored msgId=$targetId type=${original.type} " +
+                    "kind=$reeditKind textLen=${text.length} images=${images.size}",
+            )
+        }
+        val onRecalledTipClick: (ChatMessage) -> Unit = click@{ tip ->
+            // 自己撤回的撤回提示（「你撤回了一条消息」）：把当时保存的原消息恢复到输入框重新编辑。
+            if (isSelfRecallTipText(tip.content)) {
+                val targetId = pickOwnRecalledIdForTip(
+                    tip = tip,
+                    originals = ownRecalledOriginals,
+                    recalledAt = ownRecalledAt,
+                    fallbackId = lastOwnRecalledId,
+                    maxDiffMs = 120_000L,
+                )
+                val original = targetId?.let { ownRecalledOriginals[it] }
+                if (targetId == null || original == null) {
+                    // 原消息已不在（例如重进页面后状态重置）：静默。
+                    Log.i("Material3Tim", "recall: self tip click no saved original tip=${tip.content.take(20)}")
+                    return@click
+                }
+                restoreOwnRecalledForReedit(targetId, original)
+                return@click
+            }
             val targetId = lastRecalledOriginalId.takeIf { it != 0L }
                 ?: recalledOriginals.keys.lastOrNull()
             val target = targetId?.let { recalledOriginals[it] }
@@ -2240,7 +2326,20 @@ private fun ChatDetailContent(
                     // 滚到位后再起脉冲，避免动画在滚动途中消耗掉。
                     onLocateMessage(target.id)
                 }
+                return@click
             }
+            // 文案没识别出「你撤回」（TIM 灰条解码失败时可能直接用昵称拼文案）：
+            // 仅当存在与自己撤回时间强匹配的原消息时才按自己撤回恢复，避免误抢他人撤回的点击。
+            val recentOwnId = pickOwnRecalledIdForTip(
+                tip = tip,
+                originals = ownRecalledOriginals,
+                recalledAt = ownRecalledAt,
+                fallbackId = 0L,
+                maxDiffMs = 15_000L,
+            ) ?: return@click
+            val recentOwn = ownRecalledOriginals[recentOwnId] ?: return@click
+            Log.i("Material3Tim", "recall: fallback own tip by time msgId=$recentOwnId")
+            restoreOwnRecalledForReedit(recentOwnId, recentOwn)
         }
         CompositionLocalProvider(
             LocalChatListScrollState provides chatListScrollState,
@@ -2423,6 +2522,77 @@ internal data class ChatScrollAnchor(
     val lastId: String?,
     val atBottom: Boolean,
 )
+
+/**
+ * 撤回灰字是否为自己撤回（TIM 文案「你撤回了一条消息」，兼容空格/「我」等变体）。
+ * 只按文案判断：灰条消息的 isMe 由消息发送者 uid 决定，撤回灰条不可靠。
+ */
+private fun isSelfRecallTipText(text: String): Boolean =
+    text.contains("你撤回") || text.contains("你 撤回") ||
+        text.contains("我撤回") || text.contains("你撤回了")
+
+/** 点击自己撤回的灰字提示时，选出对应的原消息 key：优先取时间最接近提示的原消息。 */
+private fun pickOwnRecalledIdForTip(
+    tip: ChatMessage,
+    originals: Map<Long, ChatMessage>,
+    recalledAt: Map<Long, Long>,
+    fallbackId: Long,
+    maxDiffMs: Long,
+): Long? {
+    if (originals.isEmpty()) return null
+    val tipTime = tip.timestampMs
+    if (tipTime > 0L) {
+        val nearest = recalledAt.entries
+            .filter { it.key in originals }
+            .minByOrNull { kotlin.math.abs(it.value - tipTime) }
+        // 撤回提示紧随撤回出现；时间差过大说明不是这次撤回对应的提示。
+        if (nearest != null && kotlin.math.abs(nearest.value - tipTime) <= maxDiffMs) {
+            return nearest.key
+        }
+    }
+    return fallbackId.takeIf { it != 0L && it in originals } ?: originals.keys.lastOrNull()
+}
+
+/**
+ * 从撤回的原消息提取可恢复到输入框的草稿：文本 + 本地可发送图片。
+ * - 纯文本 → 文本；文字+图片复合消息 → 文本写回输入框、图片加入待发送预览条；
+ * - 图片路径必须真实存在才加入（sendImagesWithText 会跳过缺失文件）；
+ * - 系统小黄脸/超级表情、视频/文件/语音等无法还原 → 忽略该部分，绝不生成「图片」等占位文字。
+ */
+private fun extractRecallReeditDraft(message: ChatMessage): Pair<String, List<PendingImage>> {
+    val text = StringBuilder()
+    val images = ArrayList<PendingImage>()
+    fun addImage(path: String?, width: Int, height: Int) {
+        val p = path?.takeIf { it.isNotBlank() } ?: return
+        if (!File(p).isFile) return
+        if (images.any { it.path == p }) return
+        images.add(PendingImage(path = p, width = width, height = height))
+    }
+    if (message.parts.isNotEmpty()) {
+        message.parts.forEach { part ->
+            when (part.kind) {
+                ChatPartKind.TEXT -> if (!part.isSystemFace && !part.isSuperEmoji) {
+                    text.append(part.text)
+                }
+                ChatPartKind.IMAGE -> if (!part.isSystemFace && !part.isSuperEmoji) {
+                    addImage(part.imagePath, part.imageWidth, part.imageHeight)
+                }
+            }
+        }
+    } else {
+        when (message.type) {
+            ChatMessageType.TEXT -> text.append(message.content)
+            ChatMessageType.IMAGE -> {
+                addImage(message.imagePath, message.imageWidth, message.imageHeight)
+                if (images.isEmpty()) {
+                    addImage(message.mediaPath, message.imageWidth, message.imageHeight)
+                }
+            }
+            else -> Unit
+        }
+    }
+    return text.toString() to images
+}
 
 /**
  * 合并「已加载的更早消息」与「最新一页 + 本地发送」：按 id 去重并保持升序，
