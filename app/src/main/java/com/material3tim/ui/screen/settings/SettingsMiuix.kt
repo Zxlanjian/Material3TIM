@@ -1,5 +1,7 @@
 package com.material3tim.ui.screen.settings
 
+import com.material3tim.ui.component.miuix.rememberMiuixScaffoldContentPadding
+
 import com.material3tim.ui.component.miuix.hyper.CardItem
 import com.material3tim.ui.component.miuix.hyper.HyperTopAppBar
 import com.material3tim.ui.component.miuix.hyper.groupedCardItems
@@ -121,6 +123,7 @@ fun SettingPagerMiuix(
                     isContentScrolled = listState.canScrollBackward,
                     backdrop = backdrop,
                     scrollBehavior = scrollBehavior,
+                    expandable = false,
                     navigationIcon = {
                         // 顶栏按钮跟随顶栏风格：HyperTopBarGlassButton 自动选择玻璃圆钮 / 普通 IconButton。
                         HyperTopBarGlassButton(onClick = { navigator.pop() }) {
@@ -155,7 +158,7 @@ fun SettingPagerMiuix(
                         },
                     )
                     .padding(horizontal = 12.dp),
-                contentPadding = innerPadding,
+                contentPadding = rememberMiuixScaffoldContentPadding(innerPadding),
                 overscrollEffect = null,
             ) {
                 // HyperOS4 分组卡片（CardSegment/groupedCardItems）：圆角分段 + 黑缝防透出。

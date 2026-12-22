@@ -1,5 +1,7 @@
 package com.material3tim.ui.screen.profile
 
+import com.material3tim.ui.component.miuix.rememberMiuixScaffoldContentPadding
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -115,7 +117,7 @@ fun ProfileMiuix(
                             Modifier
                         },
                     ),
-                contentPadding = innerPadding,
+                contentPadding = rememberMiuixScaffoldContentPadding(innerPadding),
                 overscrollEffect = null,
             ) {
                 item(key = "header") {
@@ -243,13 +245,15 @@ private fun ProfileHeaderMiuix(
                     fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                     maxLines = 1,
                 )
-                Text(
-                    text = stringResource(R.string.profile_account_id, profile.timId),
-                    fontSize = 13.sp,
-                    color = colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.padding(top = 2.dp),
-                    maxLines = 1,
-                )
+                if (profile.timId.isNotBlank()) {
+                    Text(
+                        text = stringResource(R.string.profile_account_id, profile.timId),
+                        fontSize = 13.sp,
+                        color = colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(top = 2.dp),
+                        maxLines = 1,
+                    )
+                }
             }
         }
         Row(

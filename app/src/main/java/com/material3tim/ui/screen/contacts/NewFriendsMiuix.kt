@@ -1,5 +1,7 @@
 package com.material3tim.ui.screen.contacts
 
+import com.material3tim.ui.component.miuix.rememberMiuixScaffoldContentPadding
+
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -120,7 +122,7 @@ fun NewFriendsMiuix(
                             Modifier
                         },
                     ),
-                contentPadding = innerPadding,
+                contentPadding = rememberMiuixScaffoldContentPadding(innerPadding),
                 overscrollEffect = null,
             ) {
                 // HyperOS4 分组卡片：添加好友入口 + 收到/发出申请各成一组 squircle 分段卡片。

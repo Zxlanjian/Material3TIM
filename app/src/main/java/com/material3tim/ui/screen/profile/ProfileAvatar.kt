@@ -38,7 +38,7 @@ internal fun ProfileAvatar(
     modifier: Modifier = Modifier,
     avatarPath: String? = null,
 ) {
-    val realAvatar = rememberLocalImage(avatarPath, maxDimension = 320)
+    val realAvatar = rememberLocalImage(avatarPath, maxDimension = 320, retryWhileMissing = true)
     val initial = name.trim().take(1).ifEmpty { "?" }
     val gradient = remember(avatarSeed) { avatarGradient(avatarSeed) }
     Box(modifier = modifier.size(size)) {

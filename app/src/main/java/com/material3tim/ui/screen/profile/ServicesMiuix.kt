@@ -1,5 +1,7 @@
 package com.material3tim.ui.screen.profile
 
+import com.material3tim.ui.component.miuix.rememberMiuixScaffoldContentPadding
+
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -113,7 +115,7 @@ fun ServicesMiuix(onBack: () -> Unit) {
                             Modifier
                         },
                     ),
-                contentPadding = innerPadding,
+                contentPadding = rememberMiuixScaffoldContentPadding(innerPadding),
                 overscrollEffect = null,
             ) {
                 item(key = "search") {

@@ -1,5 +1,7 @@
 package com.material3tim.ui.screen.settings
 
+import com.material3tim.ui.component.miuix.rememberMiuixScaffoldContentPadding
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -143,7 +145,7 @@ fun CustomFeaturesMiuix(custom: ChatCustomizationState) {
                         }
                     )
                     .padding(horizontal = 12.dp),
-                contentPadding = innerPadding,
+                contentPadding = rememberMiuixScaffoldContentPadding(innerPadding),
                 overscrollEffect = null,
             ) {
                 item(key = "cf_title_appearance") {

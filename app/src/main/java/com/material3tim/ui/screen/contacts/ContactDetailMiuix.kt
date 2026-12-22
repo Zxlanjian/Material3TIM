@@ -1,5 +1,7 @@
 package com.material3tim.ui.screen.contacts
 
+import com.material3tim.ui.component.miuix.rememberMiuixScaffoldContentPadding
+
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -247,7 +249,7 @@ internal fun ContactDetailMiuix(
                     .overScrollVertical()
                     .nestedScroll(scrollBehavior.nestedScrollConnection)
                     .padding(horizontal = 12.dp),
-                contentPadding = innerPadding,
+                contentPadding = rememberMiuixScaffoldContentPadding(innerPadding),
                 overscrollEffect = null,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
