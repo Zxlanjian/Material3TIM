@@ -163,6 +163,14 @@ fun CustomFeaturesMaterial(custom: ChatCustomizationState) {
                     },
                     {
                         SegmentedSwitchItem(
+                            title = stringResource(R.string.custom_gallery_picker_system),
+                            summary = stringResource(R.string.custom_gallery_picker_system_summary),
+                            checked = custom.galleryPickerSystemDefault,
+                            onCheckedChange = ChatCustomizationStore::setGalleryPickerSystemDefault,
+                        )
+                    },
+                    {
+                        SegmentedSwitchItem(
                             title = stringResource(R.string.custom_hide_voice),
                             summary = stringResource(R.string.custom_hide_voice_summary),
                             checked = custom.hideVoiceButton,
