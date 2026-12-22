@@ -204,8 +204,13 @@ private val pinyinBoundaries: List<Pair<Int, Char>> by lazy {
         .sortedBy { it.first }
 }
 
-/** 索引条占用宽度：列表内容右侧至少留这么多，避免卡片 / 文字与索引条重叠。 */
-internal val IndexBarReservedEnd = 34.dp
+/**
+ * 索引条占用宽度：列表内容左右两侧各留这么多，保证左右留白对称且不遮住索引条。
+ *
+ * 索引条本体宽 28dp + 2dp 右边距，字母/顶部图标居中（距屏幕右缘 16dp），15dp 图标
+ * 最左到右缘 23.5dp，24dp 留白刚好容纳可见内容；索引条透明触摸区略宽于留白，不占布局。
+ */
+internal val IndexBarReservedEnd = 24.dp
 
 private val IndexBarWidth = 28.dp
 private val IndexBarItemHeight = 18.dp

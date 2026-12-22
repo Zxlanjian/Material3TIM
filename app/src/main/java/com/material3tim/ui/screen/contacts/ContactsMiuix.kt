@@ -277,6 +277,8 @@ fun ContactsPagerMiuix(
                 scrollBehavior = scrollBehavior,
                 expandable = false,
                 backdrop = backdrop,
+                // 显式跟随列表：索引条拖动走 scrollToItem 不经 nestedScroll，仅靠 scrollBehavior 会误判为未滚动而隐藏毛玻璃。
+                isContentScrolled = lazyListState.canScrollBackward,
                 actions = {
                     if (plusMenuGlassMode) {
                         HyperTopBarIconButton(
@@ -411,8 +413,9 @@ fun ContactsPagerMiuix(
                         ),
                     contentPadding = PaddingValues(
                         top = innerPadding.calculateTopPadding() + 6.dp,
-                        start = innerPadding.calculateStartPadding(layoutDirection),
-                        // groupedCardItems / 快捷入口卡片自带 12dp 外边距，这里补足到 IndexBarReservedEnd 给索引条让位。
+                        // groupedCardItems / 快捷入口 / 列表首项搜索栏自带 12dp 左右外边距，
+                        // 这里两侧各补到 IndexBarReservedEnd，保证左右总留白相等且索引条不挡内容。
+                        start = innerPadding.calculateStartPadding(layoutDirection) + IndexBarReservedEnd - 12.dp,
                         end = innerPadding.calculateEndPadding(layoutDirection) + IndexBarReservedEnd - 12.dp,
                     ),
                     overscrollEffect = null,

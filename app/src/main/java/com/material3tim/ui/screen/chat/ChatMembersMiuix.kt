@@ -60,10 +60,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.alpha
@@ -88,6 +90,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.material3tim.R
 import com.material3tim.data.model.ChatMember
+import com.material3tim.data.repository.ChatCustomizationStore
 import com.material3tim.ui.component.ChatAvatar
 import com.material3tim.ui.component.SearchStatus
 import com.material3tim.ui.component.miuix.SearchBarFake
@@ -244,9 +247,14 @@ internal fun ChatMembersMiuix(
         members.filter { it.isOwner } + members.filter { it.isAdmin && !it.isOwner }
     }
     val listState = rememberLazyListState()
+    val chatCustom by ChatCustomizationStore.state.collectAsState()
+    // 「消息页搜索跟随卡片滑动」开关同步控制群成员页：开启时搜索栏作为列表首项跟随滚动。
+    val followListSearch = chatCustom.homeSearchFollowList
     // 列表槽位与 LazyColumn 实际 item 顺序一一对应，用于索引条定位与当前字母高亮。
-    val indexSlots = remember(groups, privilegedMembers) {
+    val indexSlots = remember(groups, privilegedMembers, followListSearch) {
         buildList {
+            // 搜索栏作为列表首项时整体下标后移 1（索引条定位与高亮按真实 item 下标计算）。
+            if (followListSearch) add("members_search_bar")
             if (privilegedMembers.isNotEmpty()) {
                 add("privileged_title")
                 repeat(privilegedMembers.size) { i -> add("privileged_$i") }
@@ -313,6 +321,8 @@ internal fun ChatMembersMiuix(
                 title = stringResource(R.string.chat_info_members),
                 scrollBehavior = scrollBehavior,
                 backdrop = backdrop,
+                // 显式跟随列表：索引条拖动走 scrollToItem 不经 nestedScroll，仅靠 scrollBehavior 会误判为未滚动而隐藏毛玻璃。
+                isContentScrolled = listState.canScrollBackward,
                 navigationIcon = {
                     // 圆形 Glass 按钮（玻璃模式）/ 普通 IconButton（纯色回退）。
                     HyperTopBarIconButton(
@@ -322,6 +332,8 @@ internal fun ChatMembersMiuix(
                     )
                 },
                 bottomContent = {
+                    // 搜索栏跟随列表时，顶栏不再固定显示搜索栏（与消息页/联系人页同款）。
+                    if (!followListSearch) {
                             Box(
                                 modifier = Modifier
                                     .alpha(if (searchStatus.isCollapsed()) 1f else 0f)
@@ -356,6 +368,7 @@ internal fun ChatMembersMiuix(
                                     searchBarTopPadding = dynamicTopPadding,
                                 )
                             }
+                    }
                 },
             )
         },
@@ -468,14 +481,48 @@ internal fun ChatMembersMiuix(
                         .overScrollVertical()
                         .nestedScroll(scrollBehavior.nestedScrollConnection),
                     contentPadding = PaddingValues(
-                        start = innerPadding.calculateStartPadding(layoutDirection) + 12.dp,
-                        end = innerPadding.calculateEndPadding(layoutDirection) + 12.dp + IndexBarReservedEnd,
+                        // 左右留白对称（索引条可见字母落在 24dp 留白内，不遮挡内容）。
+                        start = innerPadding.calculateStartPadding(layoutDirection) + IndexBarReservedEnd,
+                        end = innerPadding.calculateEndPadding(layoutDirection) + IndexBarReservedEnd,
                         top = innerPadding.calculateTopPadding() + 6.dp,
                         bottom = navigationBarPadding + 24.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     overscrollEffect = null,
                 ) {
+                    if (followListSearch) {
+                        // 搜索栏作为列表首项：跟随群成员卡片一起上下滑动，不再固定顶栏（与消息页/联系人页同款）。
+                        item(key = "members_search_bar") {
+                            // 记录胶囊当前窗口位置：点击展开搜索浮层时从该位置起展开（与顶栏搜索栏 offsetY 同语义）。
+                            val barOffsetY = remember { mutableStateOf(0.dp) }
+                            val latestSearchStatus by rememberUpdatedState(searchStatus)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onGloballyPositioned { coordinates ->
+                                        val newOffsetY = with(density) {
+                                            coordinates.positionInWindow().y.toDp()
+                                        }
+                                        if (barOffsetY.value != newOffsetY) barOffsetY.value = newOffsetY
+                                    }
+                                    .pointerInput(Unit) {
+                                        detectTapGestures {
+                                            onSearchStatusChange(
+                                                latestSearchStatus.copy(
+                                                    current = SearchStatus.Status.EXPANDING,
+                                                    offsetY = barOffsetY.value,
+                                                ),
+                                            )
+                                        }
+                                    },
+                            ) {
+                                SearchBarFake(
+                                    label = stringResource(R.string.chat_members_search_hint),
+                                    searchBarTopPadding = 4.dp,
+                                )
+                            }
+                        }
+                    }
                     // 群主 & 管理分组（置顶，群主在前、管理员其后）。
                     if (privilegedMembers.isNotEmpty()) {
                         item(key = "privileged_title") {
