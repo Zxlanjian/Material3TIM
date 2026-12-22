@@ -752,6 +752,10 @@ internal object TimBridge {
     /** 文件下载进度日志去重：chatId:msgId:elementId -> 上次进度（仅在变化时打日志）。 */
     private val fileProgressLogged = ConcurrentHashMap<String, Int>()
 
+    /** 在线预览的 QIPC 监听（与 TIM RichMediaBrowserApiImpl 同款，下次打开前注销旧的）。 */
+    @Volatile
+    private var fileOnlinePreviewListener: Any? = null
+
     /** 文件进度重查节流：key -> 上次重查时间（uptimeMillis），避免 UI 轮询每次都查内核。 */
     private val fileProgressLastAt = ConcurrentHashMap<String, Long>()
 
@@ -7179,6 +7183,210 @@ internal object TimBridge {
         return ok
     }
 
+    /**
+     * 文件消息「TIM 在线预览」（群聊文档类文件），复刻 TIM RichMediaBrowserApiImpl.useTencentDocsOnlinePreview：
+     * 1) 回查原始 MsgRecord + FileElement，构造 NTFileUtils$b（a=msgId, b=peerUid, c=peerUin,
+     *    d=chatType, e=sendType），调 NTFileUtils.h(app, b, record, elementId) 得 FileManagerEntity；
+     * 2) TroopFileUtils.o(app, entity, true) 取群文件状态 aa，失败回退
+     *    TroopFileUtils.k(app, troopUin, strTroopFileID, strTroopFilePath, fileName, fileSize, busId)；
+     * 3) TroopDocsPreviewUtils.m(app, aa.f, false, troopUin, fileName, ctx, fileSize, 3) 判断能否走
+     *    腾讯文档预览；true 时注册预览页 QIPC 监听并 TroopDocsPreviewUtils.o(12 参) 打开预览。
+     * 仅群聊；任一步失败返回 false（UI 回退原下载/打开）。全部反射 + runCatching，不崩。
+     * 阻塞（回查内核消息），需在 IO 线程调用；日志前缀 `file: onlinePreview`。
+     */
+    fun openFileOnlinePreview(chatId: String, msgId: Long, elementId: Long): Boolean {
+        if (!isHost) return false
+        val meta = chatMeta[chatId] ?: ensureChatContext(chatId) ?: run {
+            Log.w(TAG, "file: onlinePreview msg=$msgId elem=$elementId meta unavailable")
+            return false
+        }
+        if (!meta.isGroup) {
+            Log.i(TAG, "file: onlinePreview msg=$msgId elem=$elementId skip non-group chat=$chatId")
+            return false
+        }
+        if (msgId == 0L || elementId == 0L) {
+            Log.w(TAG, "file: onlinePreview invalid target msg=$msgId elem=$elementId")
+            return false
+        }
+        val cl = hostClassLoader() ?: return false
+        val app = appRuntime() ?: run {
+            Log.w(TAG, "file: onlinePreview msg=$msgId elem=$elementId runtime unavailable")
+            return false
+        }
+        val context = hostActivity() ?: appContext() ?: run {
+            Log.w(TAG, "file: onlinePreview msg=$msgId elem=$elementId context unavailable")
+            return false
+        }
+        val record = fetchRawMsgRecord(chatId, msgId) ?: run {
+            Log.w(TAG, "file: onlinePreview msg=$msgId elem=$elementId record unavailable")
+            return false
+        }
+        return runCatching {
+            val qqAppClass = Class.forName("com.tencent.mobileqq.app.QQAppInterface", false, cl)
+            if (!qqAppClass.isInstance(app)) {
+                Log.w(TAG, "file: onlinePreview runtime not QQAppInterface: ${app.javaClass.name}")
+                return false
+            }
+            // 1) 找目标 FileElement（与 NTFileUtils.h 内部按 elementId 取 FileElement 一致）。
+            val elements = invokeGetter(record, "getElements") as? List<*> ?: emptyList<Any?>()
+            var targetElement: Any? = null
+            for (element in elements) {
+                element ?: continue
+                val file = invokeGetter(element, "getFileElement") ?: continue
+                val eid = (invokeGetter(element, "getElementId") as? Number)?.toLong() ?: 0L
+                if (elementId != 0L && eid != elementId) continue
+                targetElement = element
+                break
+            }
+            val element = targetElement ?: run {
+                Log.w(TAG, "file: onlinePreview msg=$msgId elem=$elementId file element not found")
+                return false
+            }
+            val file = invokeGetter(element, "getFileElement") ?: run {
+                Log.w(TAG, "file: onlinePreview msg=$msgId elem=$elementId fileElement null")
+                return false
+            }
+            val fileName = (invokeGetter(file, "getFileName") as? String).orEmpty()
+            val fileSize = (invokeGetter(file, "getFileSize") as? Number)?.toLong() ?: 0L
+            if (!fileOnlinePreviewSupported(fileName)) {
+                Log.i(TAG, "file: onlinePreview msg=$msgId elem=$elementId ext unsupported name=$fileName")
+                return false
+            }
+            // 2) NTFileUtils$b → NTFileUtils.h → FileManagerEntity（TIM 群文件实体映射）。
+            val bClass = Class.forName(
+                "com.tencent.mobileqq.filemanager.nt.NTFileUtils\$b", false, cl,
+            )
+            val b = bClass.getConstructor().newInstance()
+            bClass.getField("a").setLong(b, msgId)
+            bClass.getField("b").set(b, meta.peerUid)
+            bClass.getField("c").setLong(b, meta.peerUin)
+            bClass.getField("d").setInt(b, meta.chatType)
+            val sendType = (invokeGetter(record, "getSendType") as? Number)?.toInt() ?: 0
+            bClass.getField("e").setInt(b, sendType)
+            val ntFileUtils = Class.forName(
+                "com.tencent.mobileqq.filemanager.nt.NTFileUtils", false, cl,
+            )
+            val hMethod = findStaticMethod(ntFileUtils, "h", 4) ?: run {
+                Log.w(TAG, "file: onlinePreview NTFileUtils.h not found")
+                return false
+            }
+            val entity = hMethod.invoke(null, app, b, record, elementId) ?: run {
+                Log.w(TAG, "file: onlinePreview msg=$msgId elem=$elementId entity null")
+                return false
+            }
+            // 3) 群文件状态 aa：优先 TroopFileUtils.o，失败回退 TroopFileUtils.k。
+            val troopFileUtils = Class.forName(
+                "com.tencent.mobileqq.troop.utils.TroopFileUtils", false, cl,
+            )
+            var aa: Any? = null
+            findStaticMethod(troopFileUtils, "o", 3)?.let { method ->
+                aa = runCatching { method.invoke(null, app, entity, true) }.getOrNull()
+            }
+            if (aa == null) {
+                findStaticMethod(troopFileUtils, "k", 7)?.let { method ->
+                    val troopUin = entityFieldLong(entity, "TroopUin")
+                    val fileId = entityFieldString(entity, "strTroopFileID").orEmpty()
+                    val filePath = entityFieldString(entity, "strTroopFilePath").orEmpty()
+                    val entityName = entityFieldString(entity, "fileName")
+                        ?.takeIf { it.isNotBlank() } ?: fileName
+                    val entitySize = entityFieldLong(entity, "fileSize").takeIf { it > 0L } ?: fileSize
+                    val entityBusId = entityFieldInt(entity, "busId")
+                    aa = runCatching {
+                        method.invoke(
+                            null, app, troopUin, fileId, filePath, entityName, entitySize, entityBusId,
+                        )
+                    }.getOrNull()
+                }
+            }
+            val troopAa = aa ?: run {
+                Log.w(TAG, "file: onlinePreview msg=$msgId elem=$elementId troop aa null")
+                return false
+            }
+            val busId = runCatching { troopAa.javaClass.getField("f").getInt(troopAa) }.getOrDefault(0)
+            val entityTroopUin = entityFieldLong(entity, "TroopUin")
+            val previewTroopUin = entityTroopUin.takeIf { it != 0L }
+                ?: (invokeGetter(record, "getPeerUin") as? Number)?.toLong() ?: 0L
+            val previewName = entityFieldString(entity, "fileName")
+                ?.takeIf { it.isNotBlank() } ?: fileName
+            val previewSize = entityFieldLong(entity, "fileSize").takeIf { it > 0L } ?: fileSize
+            val docsUtils = Class.forName(
+                "com.tencent.mobileqq.filemanager.util.TroopDocsPreviewUtils", false, cl,
+            )
+            val mMethod = findStaticMethod(docsUtils, "m", 8) ?: run {
+                Log.w(TAG, "file: onlinePreview TroopDocsPreviewUtils.m not found")
+                return false
+            }
+            val canUseDocs = mMethod.invoke(
+                null, app, busId, false, previewTroopUin, previewName, context, previewSize, 3,
+            ) as? Boolean ?: false
+            if (!canUseDocs) {
+                Log.i(
+                    TAG,
+                    "file: onlinePreview msg=$msgId elem=$elementId docs not allowed " +
+                        "(busId=$busId troopUin=$previewTroopUin size=$previewSize name=$previewName)",
+                )
+                return false
+            }
+            // 预览页内「下载/分享」等操作由 QIPC 监听回调处理；注册失败不阻断预览打开。
+            val activity = hostActivity()
+            if (activity != null) {
+                runCatching {
+                    val managerClass = Class.forName("com.tencent.mobileqq.filemanager.app.l", false, cl)
+                    val manager = managerClass.getMethod("c").invoke(null)
+                    fileOnlinePreviewListener?.let { previous ->
+                        runCatching {
+                            managerClass.methods
+                                .firstOrNull { it.name == "d" && it.parameterCount == 1 }
+                                ?.invoke(manager, previous)
+                        }
+                    }
+                    val listenerClass = Class.forName("com.tencent.mobileqq.filemanager.app.k", false, cl)
+                    val listener = listenerClass
+                        .getConstructor(Activity::class.java, Boolean::class.javaPrimitiveType)
+                        .newInstance(activity, true)
+                    managerClass.methods
+                        .firstOrNull { it.name == "b" && it.parameterCount == 1 }
+                        ?.invoke(manager, listener)
+                    fileOnlinePreviewListener = listener
+                }.onFailure { t ->
+                    Log.w(
+                        TAG,
+                        "file: onlinePreview listener register failed: " +
+                            "${t.javaClass.simpleName} ${t.message}",
+                    )
+                }
+            }
+            val oMethod = findStaticMethod(docsUtils, "o", 12) ?: run {
+                Log.w(TAG, "file: onlinePreview TroopDocsPreviewUtils.o not found")
+                return false
+            }
+            // 参数顺序严格对照 TIM useTencentDocsOnlinePreview：
+            // (app, ctx, aa, 3, 3, lastTime, selfUin, true, false, bSend, TroopUin, strFileMd5 ?: str10Md5)
+            val lastTime = entityFieldLong(entity, "lastTime")
+            val uploaderUin = entityFieldString(entity, "selfUin").orEmpty()
+            val bSend = entityFieldBool(entity, "bSend")
+            val md5 = entityFieldString(entity, "strFileMd5")
+                ?: entityFieldString(entity, "str10Md5")
+            oMethod.invoke(
+                null, app, context, troopAa, 3, 3, lastTime, uploaderUin, true, false, bSend,
+                entityTroopUin, md5,
+            )
+            Log.i(
+                TAG,
+                "file: onlinePreview msg=$msgId elem=$elementId opened docs preview " +
+                    "(troopUin=$previewTroopUin busId=$busId name=$previewName)",
+            )
+            true
+        }.getOrElse { t ->
+            Log.w(
+                TAG,
+                "file: onlinePreview msg=$msgId elem=$elementId failed: " +
+                    "${t.javaClass.simpleName} ${t.message}",
+            )
+            false
+        }
+    }
+
     /** FileElement 的下载状态快照（progress 内核值基本只有 0/100，字节进度靠扫临时文件）。 */
     private class FileElementState(
         val progress: Int,
@@ -13131,6 +13339,27 @@ internal object TimBridge {
         target.javaClass.getMethod(name).invoke(target)
     }.getOrNull()
 
+    /** 按名称/参数个数找静态方法（TIM 混淆方法签名按版本可能变化，按数量匹配更稳）。 */
+    private fun findStaticMethod(cl: Class<*>, name: String, paramCount: Int): java.lang.reflect.Method? =
+        runCatching {
+            cl.declaredMethods.firstOrNull {
+                it.name == name &&
+                    it.parameterCount == paramCount &&
+                    java.lang.reflect.Modifier.isStatic(it.modifiers)
+            }?.apply { isAccessible = true }
+        }.getOrNull()
+
+    private fun entityFieldLong(entity: Any, name: String): Long =
+        runCatching { entity.javaClass.getField(name).getLong(entity) }.getOrDefault(0L)
+
+    private fun entityFieldInt(entity: Any, name: String): Int =
+        runCatching { entity.javaClass.getField(name).getInt(entity) }.getOrDefault(0)
+
+    private fun entityFieldString(entity: Any, name: String): String? =
+        runCatching { entity.javaClass.getField(name).get(entity) as? String }.getOrNull()
+
+    private fun entityFieldBool(entity: Any, name: String): Boolean =
+        runCatching { entity.javaClass.getField(name).getBoolean(entity) }.getOrDefault(false)
     /** 反射 Proxy 的默认返回值：基本类型不能返回 null。 */
     private fun defaultValueFor(type: Class<*>): Any? = when (type) {
         java.lang.Boolean.TYPE -> false
@@ -27110,6 +27339,9 @@ internal class TimMessageSource : MessageSource {
 
     override fun downloadedFilePath(chatId: String, msgId: Long, elementId: Long): String? =
         TimBridge.downloadedFilePath(chatId, msgId, elementId)
+
+    override fun openFileOnlinePreview(chatId: String, message: ChatMessage): Boolean =
+        TimBridge.openFileOnlinePreview(chatId, message.chatRecordMsgId, message.elementId)
 
     override fun multiForwardMessages(
         srcChatId: String,

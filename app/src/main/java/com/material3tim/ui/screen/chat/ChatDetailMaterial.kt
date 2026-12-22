@@ -137,6 +137,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
@@ -2647,8 +2648,11 @@ private fun FileBubbleMaterial(
     } else {
         colorScheme.onSecondaryContainer
     }
-    // 已下载（本地文件存在）→ 打开图标；未下载/文件缺失 → 下载图标。
+    // 已下载（本地文件存在）→ 打开图标；未下载且支持在线预览 → 在线预览图标（可点，走 TIM 在线预览）；
+    // 其他未下载/文件缺失 → 下载图标。气泡本体 onClick 仍是原下载/打开逻辑。
     val downloaded = !message.mediaPath.isNullOrBlank() && File(message.mediaPath).isFile
+    val onlinePreview = LocalFileOnlinePreview.current
+    val canOnlinePreview = !downloaded && message.fileCanOnlinePreview && onlinePreview != null
     Surface(
         onClick = onClick,
         modifier = modifier,
@@ -2720,16 +2724,33 @@ private fun FileBubbleMaterial(
             // 下载中隐藏右侧状态图标（进度条已表达状态）。
             if (!downloading) {
                 Spacer(Modifier.width(10.dp))
-                Icon(
-                    imageVector = if (downloaded) {
-                        Icons.AutoMirrored.Filled.OpenInNew
-                    } else {
-                        Icons.Filled.Download
-                    },
-                    contentDescription = null,
-                    tint = content.copy(alpha = 0.85f),
-                    modifier = Modifier.size(18.dp),
-                )
+                if (canOnlinePreview) {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(15.dp))
+                            .clickable { onlinePreview?.invoke(message) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.OpenInBrowser,
+                            contentDescription = stringResource(R.string.chat_file_online_preview),
+                            tint = content.copy(alpha = 0.85f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                } else {
+                    Icon(
+                        imageVector = if (downloaded) {
+                            Icons.AutoMirrored.Filled.OpenInNew
+                        } else {
+                            Icons.Filled.Download
+                        },
+                        contentDescription = null,
+                        tint = content.copy(alpha = 0.85f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         }
     }

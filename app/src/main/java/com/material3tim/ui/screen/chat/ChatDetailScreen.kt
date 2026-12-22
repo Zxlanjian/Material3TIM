@@ -1705,6 +1705,22 @@ private fun ChatDetailContent(
             }
         }
     }
+    // 点击文件气泡右侧「在线预览」：走 TIM 群文档在线预览；失败回退原下载/打开逻辑。
+    val onFileOnlinePreview: (ChatMessage) -> Unit = { message ->
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                AppDataSources.messageSource?.openFileOnlinePreview(chat.id, message) ?: false
+            }
+            if (!ok) {
+                android.widget.Toast.makeText(
+                    context,
+                    context.getString(R.string.chat_file_online_preview_failed),
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+                onFileClick(message)
+            }
+        }
+    }
     // 群聊 @ 成员面板数据 + 群主/管理员撤回他人消息权限（宿主里动态加载；独立 App 为空/false）。
     var atMembers by remember(chat.id) { mutableStateOf<List<ChatMember>>(emptyList()) }
     var atMembersLoading by remember(chat.id) { mutableStateOf(false) }
@@ -2405,6 +2421,7 @@ private fun ChatDetailContent(
             LocalChatCustomization provides chatCustomization,
             LocalAvatarPokeAction provides onPokeAvatar,
             LocalRecalledTipClick provides onRecalledTipClick,
+            LocalFileOnlinePreview provides onFileOnlinePreview,
             LocalChatImageLauncher provides remember(messages, chatCustomization.imageGallerySwipe) {
                 { message, partIndex ->
                     navigator.push(
