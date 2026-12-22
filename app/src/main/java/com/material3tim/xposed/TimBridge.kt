@@ -11204,7 +11204,11 @@ internal object TimBridge {
     }
 
     /** 按 msgId 从内核批量拉取消息（用于补全引用来源，哪怕它比已加载页更早）。 */
-    private fun fetchMessagesByIds(chatId: String, ids: List<Long>): Map<Long, ChatMessage> {
+    private fun fetchMessagesByIds(
+        chatId: String,
+        ids: List<Long>,
+        triggerMedia: Boolean = false,
+    ): Map<Long, ChatMessage> {
         if (!isHost || ids.isEmpty()) return emptyMap()
         if (!ensureServices()) return emptyMap()
         val contact = contacts[chatId] ?: return emptyMap()
@@ -11232,6 +11236,9 @@ internal object TimBridge {
             if (records.isEmpty()) {
                 if (verboseDebugLogs) Log.i(TAG, "fetchMessagesByIds($chatId): no records for $ids")
                 return emptyMap()
+            }
+            if (triggerMedia) {
+                runCatching { triggerMissingImageDownloads(chatId, records) }
             }
             val mapped = records.mapNotNull { mapMsgRecord(chatId, it) }
             if (verboseDebugLogs) {
@@ -16595,7 +16602,7 @@ internal object TimBridge {
             "image" -> t == com.material3tim.data.model.ChatMessageType.IMAGE
             "video" -> t == com.material3tim.data.model.ChatMessageType.VIDEO
             "file" -> t == com.material3tim.data.model.ChatMessageType.FILE
-            "link" -> t == com.material3tim.data.model.ChatMessageType.LINK
+            "link" -> com.material3tim.ui.screen.chat.chatSearchLinkInfo(message) != null
             "voice" -> t == com.material3tim.data.model.ChatMessageType.VOICE
             "emoji" -> t == com.material3tim.data.model.ChatMessageType.SUPER_EMOJI ||
                 t == com.material3tim.data.model.ChatMessageType.SYS_FACE ||
@@ -16608,16 +16615,32 @@ internal object TimBridge {
                 t != com.material3tim.data.model.ChatMessageType.LINK &&
                 t != com.material3tim.data.model.ChatMessageType.VOICE &&
                 t != com.material3tim.data.model.ChatMessageType.SUPER_EMOJI &&
-                t != com.material3tim.data.model.ChatMessageType.SYS_FACE
+                t != com.material3tim.data.model.ChatMessageType.SYS_FACE &&
+                com.material3tim.ui.screen.chat.chatSearchLinkInfo(message) == null
             else -> true
         }
     }
 
-    /** 本地关键词兜底：正文/文件名/发送者名称包含关键词（不区分大小写）。 */
-    private fun chatSearchMatchesKeyword(message: ChatMessage, query: String): Boolean =
-        query.isEmpty() ||
-            message.content.contains(query, ignoreCase = true) ||
-            message.senderName.contains(query, ignoreCase = true)
+    /** 本地关键词兜底：正文/文件名/发送者名称/ARK 链接信息包含关键词（不区分大小写）。 */
+    private fun chatSearchMatchesKeyword(message: ChatMessage, query: String): Boolean {
+        if (query.isEmpty()) return true
+        if (message.content.contains(query, ignoreCase = true)) return true
+        if (message.senderName.contains(query, ignoreCase = true)) return true
+        val t = message.type
+        if (t == com.material3tim.data.model.ChatMessageType.ARK ||
+            t == com.material3tim.data.model.ChatMessageType.LINK
+        ) {
+            return listOf(
+                message.arkTitle,
+                message.arkDesc,
+                message.arkJumpUrl,
+                message.arkSource,
+                message.arkPrompt,
+                message.arkTag,
+            ).any { it.contains(query, ignoreCase = true) }
+        }
+        return false
+    }
 
     /**
      * 按类型筛选会话聊天记录。
@@ -16661,8 +16684,9 @@ internal object TimBridge {
                 }
             }
             // 空关键词指定类型，或群聊关键词搜索无结果：扫描最近历史本地过滤。
+            // 链接分类在私聊也兜底扫描历史：内核搜索只命中正文，URL 在 ARK/文本里可能搜不到。
             val needHistoryScan = cat != "all" &&
-                (query.isEmpty() || (isGroup && result.isNullOrEmpty()))
+                (query.isEmpty() || ((isGroup || cat == "link") && result.isNullOrEmpty()))
             if (needHistoryScan) {
                 val recent = loadMessages(chatId, CHAT_SEARCH_TYPE_SCAN_LIMIT)
                 if (recent != null) {
@@ -16697,6 +16721,69 @@ internal object TimBridge {
                 TAG,
                 "chatSearch: searchChatMessagesByType failed chatId=$chatId cat=$cat: " +
                     "${t.javaClass.simpleName} ${t.message}",
+            )
+            null
+        }
+    }
+
+    /**
+     * 查找聊天记录结果媒体补齐：按 msgId 重新向内核拉取命中消息（同时触发缺失图片/ARK 预览图下载），
+     * 用新映射替换旧结果（保留 seq/发送者/正文兜底），顺序与总数不变。
+     * 阻塞，IO 线程调用；非宿主/空列表/无记录返回 null。
+     */
+    fun refreshChatSearchMessages(chatId: String, messages: List<ChatMessage>): List<ChatMessage>? {
+        if (!isHost || messages.isEmpty()) return null
+        return try {
+            val ids = LinkedHashSet<Long>()
+            messages.forEach { message ->
+                val id = message.msgId.takeIf { it > 0L } ?: message.chatRecordMsgId
+                if (id > 0L) ids.add(id)
+            }
+            if (ids.isEmpty()) {
+                null
+            } else {
+                val meta = chatMeta[chatId] ?: ensureChatContext(chatId)
+                if (meta == null) {
+                    Log.w(TAG, "chatSearch: refresh media chatId=$chatId failed (meta unavailable)")
+                    null
+                } else {
+                    if (contacts[chatId] == null) ensureKernelContact(chatId, meta)
+                    val fetched = fetchMessagesByIds(chatId, ids.toList(), triggerMedia = true)
+                    if (fetched.isEmpty()) {
+                        Log.i(
+                            TAG,
+                            "chatSearch: refresh media chatId=$chatId updated=0/${messages.size} (no records)",
+                        )
+                        null
+                    } else {
+                        var changed = 0
+                        val merged = messages.map { old ->
+                            val fresh = fetched[old.msgId] ?: fetched[old.chatRecordMsgId]
+                            if (fresh == null) {
+                                old
+                            } else {
+                                val updated = fresh.copy(
+                                    seq = if (fresh.seq == 0L && old.seq > 0L) old.seq else fresh.seq,
+                                    senderName = fresh.senderName.ifBlank { old.senderName },
+                                    content = fresh.content.ifBlank { old.content },
+                                )
+                                if (updated != old) changed += 1
+                                updated
+                            }
+                        }
+                        Log.i(
+                            TAG,
+                            "chatSearch: refresh media chatId=$chatId updated=$changed/${messages.size} " +
+                                "fetched=${fetched.size}",
+                        )
+                        merged
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(
+                TAG,
+                "chatSearch: refresh media failed chatId=$chatId: ${t.javaClass.simpleName} ${t.message}",
             )
             null
         }
@@ -26477,6 +26564,11 @@ internal class TimMessageSource : MessageSource {
 
     override fun loadChatImageOriginal(chatId: String, msgId: Long, elementId: Long): String? =
         TimBridge.loadChatImageOriginal(chatId, msgId, elementId)
+
+    override fun refreshChatSearchMessages(
+        chatId: String,
+        messages: List<ChatMessage>,
+    ): List<ChatMessage>? = TimBridge.refreshChatSearchMessages(chatId, messages)
 
     override fun startSystemVoiceRecord(chatId: String): Boolean =
         TimBridge.startSystemVoiceRecord(chatId)
