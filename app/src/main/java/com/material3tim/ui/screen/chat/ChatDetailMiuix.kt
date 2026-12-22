@@ -3635,6 +3635,7 @@ private fun handleMessageMenuAction(
         MessageMenuAction.DELETE -> onDelete(message)
         MessageMenuAction.MULTI_SELECT -> onMultiSelect(message)
         MessageMenuAction.FORWARD -> onForward(message)
+        MessageMenuAction.PLUS_ONE -> onPlusOne(message)
         // at对方在 LocalMessageMenuAction provider 中单独处理（需聚焦输入框 + 弹键盘）。
         MessageMenuAction.AT_SENDER -> Unit
         MessageMenuAction.ADD_TO_FAVORITE -> Unit

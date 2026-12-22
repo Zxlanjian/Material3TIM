@@ -440,6 +440,15 @@ fun CustomFeaturesMaterial(custom: ChatCustomizationState) {
                     },
                     {
                         SegmentedSwitchItem(
+                            title = stringResource(R.string.custom_menu_plus_one),
+                            checked = "PLUS_ONE" !in custom.hiddenMenuActions,
+                            onCheckedChange = { visible ->
+                                ChatCustomizationStore.setMenuActionVisible("PLUS_ONE", visible)
+                            },
+                        )
+                    }
+                    {
+                        SegmentedSwitchItem(
                             title = stringResource(R.string.custom_menu_copy),
                             checked = "COPY" !in custom.hiddenMenuActions,
                             onCheckedChange = { visible ->
