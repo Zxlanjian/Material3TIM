@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,12 +66,14 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.material3tim.R
 import com.material3tim.data.model.ChatMessage
 import com.material3tim.data.model.ChatMessageType
 import com.material3tim.data.model.FileKind
+import com.material3tim.data.repository.ChatCustomizationStore
 import com.material3tim.ui.component.miuix.glass.LocalPageBackdrop
 import com.material3tim.ui.component.miuix.glass.rememberPageBackdrop
 import com.material3tim.ui.component.miuix.hyper.HyperTopAppBar
@@ -120,6 +123,11 @@ internal fun ChatSearchMiuix(
     val backdrop = rememberPageBackdrop(enableBlur)
     val layoutDirection = LocalLayoutDirection.current
     val navigationBarPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val chatCustom by ChatCustomizationStore.state.collectAsState()
+    // 「消息页搜索跟随卡片滑动」开关同步控制查找聊天记录页：开启时搜索框与分类随列表滚动。
+    val followListSearch = chatCustom.homeSearchFollowList
+    // 跟随模式下首项滚出屏幕会被回收，再次滑回时不能重复触发自动聚焦/弹键盘。
+    var autoFocusHandled by remember { mutableStateOf(false) }
 
     CompositionLocalProvider(LocalPageBackdrop provides backdrop) {
         Scaffold(
@@ -140,18 +148,21 @@ internal fun ChatSearchMiuix(
                         }
                     },
                     bottomContent = {
-                        // 搜索框 + 分类条固定顶栏底部（与首页搜索栏同款 bottomContent）：
+                        // 固定模式：搜索框 + 分类条固定顶栏底部（与首页搜索栏同款 bottomContent）：
                         // 结果列表不再被 Column padding 挡在顶栏下方，滚动时列表项可穿到顶栏后方，
                         // GlassTopAppBar 的 progressive texture blur 才能采样到真实内容。
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            ChatSearchFieldMiuix(
-                                keyword = keyword,
-                                onKeywordChange = onKeywordChange,
-                            )
-                            ChatSearchCategoriesMiuix(
-                                selected = category,
-                                onSelect = onCategoryChange,
-                            )
+                        // 跟随模式：搜索框与分类移入列表首项，顶栏不再保留固定搜索区（与联系人/群成员页同款）。
+                        if (!followListSearch) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                ChatSearchFieldMiuix(
+                                    keyword = keyword,
+                                    onKeywordChange = onKeywordChange,
+                                )
+                                ChatSearchCategoriesMiuix(
+                                    selected = category,
+                                    onSelect = onCategoryChange,
+                                )
+                            }
                         }
                     },
                 )
@@ -174,7 +185,102 @@ internal fun ChatSearchMiuix(
                         },
                     ),
             ) {
-                if (state is ChatSearchUiState.Results) {
+                if (followListSearch) {
+                    // 跟随模式：搜索框 + 分类与各状态共用同一个 LazyColumn，首项 key 稳定，
+                    // 状态切换或结果刷新时输入焦点与键盘不会丢失；滚动时首项随结果一起滑出。
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .imePadding()
+                            .scrollEndHaptic()
+                            .overScrollVertical()
+                            .nestedScroll(scrollBehavior.nestedScrollConnection),
+                        contentPadding = PaddingValues(
+                            start = innerPadding.calculateStartPadding(layoutDirection) + 12.dp,
+                            end = innerPadding.calculateEndPadding(layoutDirection) + 12.dp,
+                            top = innerPadding.calculateTopPadding() + 4.dp,
+                            bottom = navigationBarPadding + 24.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        overscrollEffect = null,
+                    ) {
+                        item(key = "chat_search_header") {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                ChatSearchFieldMiuix(
+                                    keyword = keyword,
+                                    onKeywordChange = onKeywordChange,
+                                    horizontalPadding = 0.dp,
+                                    autoFocus = !autoFocusHandled,
+                                    onAutoFocused = { autoFocusHandled = true },
+                                )
+                                ChatSearchCategoriesMiuix(
+                                    selected = category,
+                                    onSelect = onCategoryChange,
+                                    horizontalPadding = 0.dp,
+                                )
+                            }
+                        }
+                        when (val current = state) {
+                            is ChatSearchUiState.Results -> items(current.messages, key = { it.id }) { message ->
+                                ChatSearchResultRowMiuix(
+                                    message = message,
+                                    onClick = { onOpenMessage(message) },
+                                )
+                            }
+
+                            ChatSearchUiState.Idle -> item(key = "chat_search_status") {
+                                ChatSearchFollowHintMiuix(stringResource(R.string.chat_search_idle))
+                            }
+
+                            ChatSearchUiState.Loading -> item(key = "chat_search_status") {
+                                ChatSearchFollowHintMiuix(stringResource(R.string.loading))
+                            }
+
+                            ChatSearchUiState.Empty -> item(key = "chat_search_status") {
+                                ChatSearchFollowHintMiuix(
+                                    stringResource(
+                                        if (category == ChatSearchCategory.ALL) {
+                                            R.string.chat_search_record_empty
+                                        } else {
+                                            R.string.chat_search_category_empty
+                                        },
+                                    ),
+                                )
+                            }
+
+                            ChatSearchUiState.Failed -> item(key = "chat_search_status") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 64.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.chat_search_failed),
+                                        fontSize = 14.sp,
+                                        color = colorScheme.onSurfaceVariantSummary,
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    Card(
+                                        onClick = onRetry,
+                                        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.chat_search_retry),
+                                            fontSize = 14.sp,
+                                            color = colorScheme.primary,
+                                        )
+                                    }
+                                }
+                            }
+
+                            ChatSearchUiState.HostOnly -> item(key = "chat_search_status") {
+                                ChatSearchFollowHintMiuix(stringResource(R.string.chat_search_host_only))
+                            }
+                        }
+                    }
+                } else if (state is ChatSearchUiState.Results) {
                     // 结果列表全屏铺开（首项用 contentPadding 让出顶栏高度），滚动时列表项穿到顶栏
                     // （含搜索框/分类 bottomContent）后方，供 GlassTopAppBar 渐进模糊采样。
                     LazyColumn(
@@ -271,19 +377,25 @@ internal fun ChatSearchMiuix(
 private fun ChatSearchFieldMiuix(
     keyword: String,
     onKeywordChange: (String) -> Unit,
+    horizontalPadding: Dp = 12.dp,
+    autoFocus: Boolean = true,
+    onAutoFocused: () -> Unit = {},
 ) {
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    // 进页面自动聚焦并弹出键盘，省一次点击。
+    // 进页面自动聚焦并弹出键盘，省一次点击；跟随模式下只在首次进入时触发。
     LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
-        keyboardController?.show()
+        if (autoFocus) {
+            onAutoFocused()
+            focusRequester.requestFocus()
+            keyboardController?.show()
+        }
     }
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = horizontalPadding, vertical = 8.dp),
         insideMargin = PaddingValues(0.dp),
     ) {
         Row(
@@ -351,12 +463,13 @@ private fun ChatSearchFieldMiuix(
 private fun ChatSearchCategoriesMiuix(
     selected: ChatSearchCategory,
     onSelect: (ChatSearchCategory) -> Unit,
+    horizontalPadding: Dp = 12.dp,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = horizontalPadding),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         ChatSearchCategory.entries.forEach { item ->
@@ -682,6 +795,23 @@ private fun ChatSearchLinkPreviewMiuix(info: ChatSearchLinkInfo) {
             contentDescription = null,
             tint = colorScheme.onSurfaceVariantSummary,
             modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+/** 跟随模式下列表内状态提示：不占满高度，避免 LazyColumn 首项滚动异常。 */
+@Composable
+private fun ChatSearchFollowHintMiuix(text: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 64.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            fontSize = 14.sp,
+            color = colorScheme.onSurfaceVariantSummary,
         )
     }
 }

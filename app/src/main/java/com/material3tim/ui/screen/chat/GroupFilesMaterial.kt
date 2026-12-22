@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -52,6 +53,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,11 +69,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.material3tim.R
 import com.material3tim.data.model.GroupFileEntry
+import com.material3tim.data.repository.ChatCustomizationStore
 import com.material3tim.ui.component.material.ExpressiveConfirmDialog
 import com.material3tim.ui.component.material.ExpressiveInputDialog
 import com.material3tim.ui.component.material.ExpressiveListDialog
 import com.material3tim.ui.component.material.ExpressiveScaffold
 import com.material3tim.ui.component.material.SearchAppBar
+import com.material3tim.ui.component.material.SearchBarInList
 import com.material3tim.ui.component.material.SegmentedColumn
 import com.material3tim.ui.component.material.SegmentedListItem
 import com.material3tim.ui.component.material.TopBarBackButton
@@ -97,6 +101,44 @@ internal fun GroupFilesMaterial(
     val surface = MaterialTheme.colorScheme.surfaceContainer
     val backdrop = rememberSurfaceBackdrop(enableBlur, surface)
     val layoutDirection = LocalLayoutDirection.current
+    val chatCustom by ChatCustomizationStore.state.collectAsState()
+    // 「消息页搜索跟随卡片滑动」开关同步控制群文件页：开启时搜索栏作为列表首项跟随滚动。
+    val followListSearch = chatCustom.homeSearchFollowList
+    // 固定顶栏 SearchAppBar 与跟随模式 TopAppBar 共用同一套刷新/管理操作按钮。
+    val topBarActions: @Composable () -> Unit = {
+        IconButton(onClick = onRefresh) {
+            Icon(
+                imageVector = Icons.Filled.Refresh,
+                contentDescription = stringResource(R.string.group_files_refresh),
+            )
+        }
+        if (state.canManage) {
+            if (state.manageMode) {
+                IconButton(onClick = onPickUpload) {
+                    Icon(
+                        imageVector = Icons.Filled.UploadFile,
+                        contentDescription = stringResource(R.string.group_files_upload),
+                    )
+                }
+                IconButton(onClick = state::showCreateFolder) {
+                    Icon(
+                        imageVector = Icons.Filled.CreateNewFolder,
+                        contentDescription = stringResource(R.string.group_files_new_folder),
+                    )
+                }
+                IconButton(onClick = state::toggleManageMode) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = stringResource(R.string.group_files_done),
+                    )
+                }
+            } else {
+                TextButton(onClick = state::toggleManageMode) {
+                    Text(text = stringResource(R.string.group_files_manage))
+                }
+            }
+        }
+    }
     ExpressiveScaffold(
         topBar = {
             Column(
@@ -104,7 +146,31 @@ internal fun GroupFilesMaterial(
                     .fillMaxWidth()
                     .topBarProgressiveBlur(backdrop, surface),
             ) {
-                // 与首页消息列表完全同款：SearchAppBar（标题 + 胶囊搜索栏 + 展开搜索层）。
+                if (followListSearch) {
+                    // 跟随模式：顶栏只保留标题+返回+操作（与联系人/群成员页同款），搜索栏移入列表首项。
+                    TopAppBar(
+                        title = {
+                            Text(
+                                text = stringResource(R.string.group_files_title),
+                                style = MaterialTheme.typography.titleLarge,
+                            )
+                        },
+                        navigationIcon = {
+                            TopBarBackButton(
+                                onClick = onBack,
+                                contentDescription = stringResource(R.string.chat_detail_back),
+                            )
+                        },
+                        actions = { topBarActions() },
+                        colors = expressiveTopAppBarColors(
+                            containerColor = if (backdrop != null) Color.Transparent else surface,
+                        ),
+                        windowInsets = WindowInsets.safeDrawing.only(
+                            WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
+                        ),
+                    )
+                } else {
+                // 固定模式：与首页消息列表完全同款：SearchAppBar（标题 + 胶囊搜索栏 + 展开搜索层）。
                 SearchAppBar(
                     title = {
                         Text(
@@ -122,40 +188,7 @@ internal fun GroupFilesMaterial(
                             contentDescription = stringResource(R.string.chat_detail_back),
                         )
                     },
-                    actions = {
-                        IconButton(onClick = onRefresh) {
-                            Icon(
-                                imageVector = Icons.Filled.Refresh,
-                                contentDescription = stringResource(R.string.group_files_refresh),
-                            )
-                        }
-                        if (state.canManage) {
-                            if (state.manageMode) {
-                                IconButton(onClick = onPickUpload) {
-                                    Icon(
-                                        imageVector = Icons.Filled.UploadFile,
-                                        contentDescription = stringResource(R.string.group_files_upload),
-                                    )
-                                }
-                                IconButton(onClick = state::showCreateFolder) {
-                                    Icon(
-                                        imageVector = Icons.Filled.CreateNewFolder,
-                                        contentDescription = stringResource(R.string.group_files_new_folder),
-                                    )
-                                }
-                                IconButton(onClick = state::toggleManageMode) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Check,
-                                        contentDescription = stringResource(R.string.group_files_done),
-                                    )
-                                }
-                            } else {
-                                TextButton(onClick = state::toggleManageMode) {
-                                    Text(text = stringResource(R.string.group_files_manage))
-                                }
-                            }
-                        }
-                    },
+                    actions = topBarActions,
                     alwaysCollapsedTopBar = true,
                     defaultContent = { _, _ ->
                         Box(
@@ -178,6 +211,7 @@ internal fun GroupFilesMaterial(
                     },
                     containerColor = if (backdrop != null) Color.Transparent else surface,
                 )
+                }
                 GroupFilesBreadcrumbMaterial(state = state, onBack = onBack)
             }
         },
@@ -203,33 +237,10 @@ internal fun GroupFilesMaterial(
                     },
                 ),
         ) {
-            when {
-                !state.sourceAvailable -> GroupFilesStatusBoxMaterial(innerPadding.calculateTopPadding()) {
-                    GroupFilesEmptyText(
-                        text = stringResource(R.string.group_files_host_only),
-                    )
-                }
-                state.loading && state.entries.isEmpty() -> GroupFilesStatusBoxMaterial(innerPadding.calculateTopPadding()) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        // M3E Expressive loading（变形状）；之前这里还残留旧的圆形线条 spinner。
-                        ContainedLoadingIndicator(modifier = Modifier.size(48.dp))
-                    }
-                }
-                state.error != null && state.entries.isEmpty() -> GroupFilesStatusBoxMaterial(innerPadding.calculateTopPadding()) {
-                    GroupFilesErrorMaterial(
-                        message = state.error.orEmpty(),
-                        onRetry = onRefresh,
-                    )
-                }
-                state.entries.isEmpty() -> GroupFilesStatusBoxMaterial(innerPadding.calculateTopPadding()) {
-                    GroupFilesEmptyText(
-                        text = stringResource(R.string.group_files_empty),
-                    )
-                }
-                else -> LazyColumn(
+            if (followListSearch) {
+                // 跟随模式：搜索栏作为列表首项随内容滑动，浏览态与搜索态共用同一个 LazyColumn。
+                // 首项 key 稳定，输入首个字符切换为搜索结果时输入框不会重建，焦点与键盘保持一致。
+                LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = innerPadding.calculateStartPadding(layoutDirection) + 16.dp,
@@ -239,62 +250,126 @@ internal fun GroupFilesMaterial(
                     ),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (state.folders.isNotEmpty()) {
-                        item(key = "section_folders") {
-                            SegmentedColumn(
-                                title = stringResource(R.string.group_files_section_folders),
-                            ) {
-                                state.folders.forEach { entry ->
-                                    item(key = "folder_${state.entryKey(entry)}") {
-                                        GroupFilesFolderRowMaterial(
-                                            state = state,
-                                            entry = entry,
-                                            onClick = { onOpenFolder(entry) },
-                                        )
-                                    }
+                    item(key = "group_files_search_field") {
+                        SearchBarInList(
+                            searchText = state.searchQuery,
+                            onSearchTextChange = state::updateSearchQuery,
+                            onClearClick = { state.updateSearchQuery("") },
+                            snackbarHostState = snackbarHostState,
+                            defaultContent = { _, _ ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(bottom = 16.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.group_files_search_hint),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
-                            }
-                        }
+                            },
+                            searchContent = { bottomPadding, _ ->
+                                GroupFilesSearchContentMaterial(
+                                    state = state,
+                                    bottomPadding = bottomPadding,
+                                )
+                            },
+                        )
                     }
-                    if (state.files.isNotEmpty()) {
-                        item(key = "section_files") {
-                            SegmentedColumn(
-                                title = stringResource(R.string.group_files_section_files),
-                            ) {
-                                state.files.forEach { entry ->
-                                    item(key = "file_${state.entryKey(entry)}") {
-                                        GroupFilesFileRowMaterial(state = state, entry = entry)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (!state.isEnd) {
-                        item(key = "load_more") {
-                            LaunchedEffect(state.entries.size) {
-                                state.loadMore()
-                            }
+                    val searchActive = state.searchQuery.isNotBlank()
+                    when {
+                        searchActive && state.searchLoading && state.searchResults.isEmpty() -> item(key = "group_files_status") {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 12.dp),
+                                    .padding(top = 64.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                if (state.loadingMore) {
-                                    ContainedLoadingIndicator(modifier = Modifier.size(24.dp))
-                                }
+                                ContainedLoadingIndicator(modifier = Modifier.size(48.dp))
                             }
                         }
-                    }
-                    if (state.error != null && state.entries.isNotEmpty()) {
-                        item(key = "load_more_error") {
-                            Text(
-                                text = state.error.orEmpty(),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.padding(8.dp),
+                        searchActive && state.searchError != null && state.searchResults.isEmpty() -> item(key = "group_files_status") {
+                            GroupFilesFollowErrorMaterial(
+                                message = state.searchError.orEmpty(),
+                                onRetry = { state.updateSearchQuery(state.searchQuery) },
                             )
                         }
+                        searchActive && state.searchResults.isEmpty() -> item(key = "group_files_status") {
+                            GroupFilesFollowEmptyMaterial(stringResource(R.string.group_files_search_empty))
+                        }
+                        searchActive -> items(state.searchResults, key = { "search_${state.entryKey(it)}" }) { entry ->
+                            GroupFilesFileRowMaterial(state = state, entry = entry)
+                        }
+                        !state.sourceAvailable -> item(key = "group_files_status") {
+                            GroupFilesFollowEmptyMaterial(stringResource(R.string.group_files_host_only))
+                        }
+                        state.loading && state.entries.isEmpty() -> item(key = "group_files_status") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 64.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                ContainedLoadingIndicator(modifier = Modifier.size(48.dp))
+                            }
+                        }
+                        state.error != null && state.entries.isEmpty() -> item(key = "group_files_status") {
+                            GroupFilesFollowErrorMaterial(
+                                message = state.error.orEmpty(),
+                                onRetry = onRefresh,
+                            )
+                        }
+                        state.entries.isEmpty() -> item(key = "group_files_status") {
+                            GroupFilesFollowEmptyMaterial(stringResource(R.string.group_files_empty))
+                        }
+                        else -> groupFilesDirectoryItemsMaterial(
+                            state = state,
+                            onOpenFolder = onOpenFolder,
+                        )
+                    }
+                }
+            } else {
+                when {
+                    !state.sourceAvailable -> GroupFilesStatusBoxMaterial(innerPadding.calculateTopPadding()) {
+                        GroupFilesEmptyText(
+                            text = stringResource(R.string.group_files_host_only),
+                        )
+                    }
+                    state.loading && state.entries.isEmpty() -> GroupFilesStatusBoxMaterial(innerPadding.calculateTopPadding()) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            // M3E Expressive loading（变形状）；之前这里还残留旧的圆形线条 spinner。
+                            ContainedLoadingIndicator(modifier = Modifier.size(48.dp))
+                        }
+                    }
+                    state.error != null && state.entries.isEmpty() -> GroupFilesStatusBoxMaterial(innerPadding.calculateTopPadding()) {
+                        GroupFilesErrorMaterial(
+                            message = state.error.orEmpty(),
+                            onRetry = onRefresh,
+                        )
+                    }
+                    state.entries.isEmpty() -> GroupFilesStatusBoxMaterial(innerPadding.calculateTopPadding()) {
+                        GroupFilesEmptyText(
+                            text = stringResource(R.string.group_files_empty),
+                        )
+                    }
+                    else -> LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = innerPadding.calculateStartPadding(layoutDirection) + 16.dp,
+                            end = innerPadding.calculateEndPadding(layoutDirection) + 16.dp,
+                            top = innerPadding.calculateTopPadding() + 4.dp,
+                            bottom = innerPadding.calculateBottomPadding() + 24.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        groupFilesDirectoryItemsMaterial(
+                            state = state,
+                            onOpenFolder = onOpenFolder,
+                        )
                     }
                 }
             }
@@ -312,6 +387,107 @@ private fun GroupFilesStatusBoxMaterial(topPadding: Dp, content: @Composable () 
             .padding(top = topPadding),
     ) {
         content()
+    }
+}
+
+/** 目录列表（文件夹\/文件\/加载更多\/分页错误）：固定模式与跟随模式共用。 */
+private fun LazyListScope.groupFilesDirectoryItemsMaterial(
+    state: GroupFilesState,
+    onOpenFolder: (GroupFileEntry) -> Unit,
+) {
+    if (state.folders.isNotEmpty()) {
+        item(key = "section_folders") {
+            SegmentedColumn(
+                title = stringResource(R.string.group_files_section_folders),
+            ) {
+                state.folders.forEach { entry ->
+                    item(key = "folder_${state.entryKey(entry)}") {
+                        GroupFilesFolderRowMaterial(
+                            state = state,
+                            entry = entry,
+                            onClick = { onOpenFolder(entry) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+    if (state.files.isNotEmpty()) {
+        item(key = "section_files") {
+            SegmentedColumn(
+                title = stringResource(R.string.group_files_section_files),
+            ) {
+                state.files.forEach { entry ->
+                    item(key = "file_${state.entryKey(entry)}") {
+                        GroupFilesFileRowMaterial(state = state, entry = entry)
+                    }
+                }
+            }
+        }
+    }
+    if (!state.isEnd) {
+        item(key = "load_more") {
+            LaunchedEffect(state.entries.size) {
+                state.loadMore()
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (state.loadingMore) {
+                    ContainedLoadingIndicator(modifier = Modifier.size(24.dp))
+                }
+            }
+        }
+    }
+    if (state.error != null && state.entries.isNotEmpty()) {
+        item(key = "load_more_error") {
+            Text(
+                text = state.error.orEmpty(),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(8.dp),
+            )
+        }
+    }
+}
+
+/** 跟随模式列表内的状态提示：不占满列表剩余高度，避免 LazyColumn 首项测量异常。 */
+@Composable
+private fun GroupFilesFollowEmptyMaterial(text: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 64.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun GroupFilesFollowErrorMaterial(message: String, onRetry: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 64.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(8.dp))
+        TextButton(onClick = onRetry) {
+            Text(text = stringResource(R.string.group_files_retry))
+        }
     }
 }
 
