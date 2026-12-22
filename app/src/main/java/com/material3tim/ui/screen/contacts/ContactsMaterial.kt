@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Label
@@ -72,6 +73,7 @@ import com.material3tim.ui.component.material.trackPressPosition
 import com.material3tim.ui.component.statustag.StatusTag
 import com.material3tim.ui.navigation3.LocalNavigator
 import com.material3tim.ui.navigation3.Route
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -160,14 +162,20 @@ fun ContactsPagerMaterial(
             letterSlots.lastOrNull { it.first <= first }?.second
         }
     }
-    val onSelectIndex: (Char?) -> Unit = { entry ->
+    // 索引条拖动会高频回调：取消上一个滚动协程，拖动即时定位、点击平滑滚动，避免动画叠加。
+    val indexScrollJob = remember { mutableStateOf<Job?>(null) }
+    val onSelectIndex: (Char?, Boolean) -> Unit = { entry, animate ->
         val target = if (entry == null) {
             slots.indexOf("pinned_header").takeIf { it >= 0 } ?: 0
         } else {
             slots.indexOf("letter_$entry").takeIf { it >= 0 } ?: 0
         }
-        scope.launch { listState.animateScrollToItem(target) }
+        indexScrollJob.value?.cancel()
+        indexScrollJob.value = scope.launch {
+            if (animate) listState.animateScrollToItem(target) else listState.scrollToItem(target)
+        }
     }
+    val indexLetters = remember(groups) { groups.map { it.first } }
 
     var plusMenuExpanded by remember { mutableStateOf(false) }
     var plusMenuAnchor by remember { mutableStateOf(IntOffset.Zero) }
@@ -276,12 +284,11 @@ fun ContactsPagerMaterial(
             LazyColumn(
                 state = listState,
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(end = 18.dp),
+                    .fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 contentPadding = PaddingValues(
                     start = 16.dp,
-                    end = 0.dp,
+                    end = IndexBarReservedEnd,
                     top = 0.dp,
                     bottom = 16.dp + bottomInnerPadding,
                 ),
@@ -324,23 +331,27 @@ fun ContactsPagerMaterial(
                 }
             }
             ContactsIndexBar(
-                letters = groups.map { it.first },
-                active = activeEntry,
+                letters = indexLetters,
+                active = { activeEntry },
                 activeColor = MaterialTheme.colorScheme.primary,
                 inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 textStyle = MaterialTheme.typography.labelSmall,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .padding(end = 2.dp),
-                heartIcon = { color ->
+                topIcon = { color, iconSize ->
                     Icon(
                         imageVector = Icons.Filled.Favorite,
                         contentDescription = stringResource(R.string.contacts_special_care),
                         tint = color,
-                        modifier = Modifier.size(14.dp),
+                        modifier = Modifier.size(iconSize),
                     )
                 },
                 onSelect = onSelectIndex,
+                bubbleContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                bubbleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                bubbleShape = CircleShape,
+                bubbleElevation = 6.dp,
             )
         }
     }

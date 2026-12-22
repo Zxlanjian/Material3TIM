@@ -1,29 +1,48 @@
 package com.material3tim.ui.screen.contacts
 
 import android.util.Log
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.material3tim.data.model.ContactItem
 import com.material3tim.data.repository.ChatRepository
 import com.material3tim.data.repository.ContactsPinStore
@@ -31,7 +50,10 @@ import com.material3tim.data.repository.LiveContacts
 import com.material3tim.data.repository.LiveProfile
 import com.material3tim.data.source.AppDataSources
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 import com.material3tim.ui.LocalUiMode
 import com.material3tim.ui.UiMode
 import com.material3tim.ui.component.SearchStatus
@@ -174,64 +196,155 @@ private val pinyinBoundaries: List<Pair<Int, Char>> by lazy {
         .sortedBy { it.first }
 }
 
+/** 索引条占用宽度：列表内容右侧至少留这么多，避免卡片 / 文字与索引条重叠。 */
+internal val IndexBarReservedEnd = 34.dp
+
+private val IndexBarWidth = 28.dp
+private val IndexBarItemHeight = 18.dp
+private val IndexBarBubbleSize = 56.dp
+
 /**
- * 联系人右侧字母索引条：顶部 ❤️（特别关心 / 置顶区）+ 字母，支持点击与拖动定位，
- * 当前所在字母高亮。两套 UI 共用此交互逻辑，颜色与文字样式由调用方传入。
+ * 右侧字母索引条：顶部特殊图标（联系人页 ♡ 特别关心 / 群成员页 群主管理员）+ 字母，
+ * 支持点击与拖动定位。两套 UI 与两个页面共用此交互逻辑，颜色与文字样式由调用方传入。
  *
- * @param active 当前高亮项；null 表示顶部 ❤️ 高亮（列表处在置顶区/顶部）
- * @param onSelect 选中项；null 表示顶部 ❤️
+ * @param active 返回列表当前所在项；null 表示顶部特殊项。以 lambda 传入，使列表滚动跨字母时
+ *   只重组索引条自身，不带着整页重组。
+ * @param onSelect 选中项；null 表示顶部特殊项。animate=true 为点击触发的平滑滚动，
+ *   false 为拖动中的即时定位（由调用方取消上一个滚动协程）。
+ * @param topIcon 顶部特殊项图标（颜色、尺寸）
+ * @param bubbleContainerColor 按住时大号提示气泡底色
+ * @param bubbleContentColor 提示气泡内容色
  */
 @Composable
 internal fun ContactsIndexBar(
     letters: List<Char>,
-    active: Char?,
+    active: () -> Char?,
     activeColor: Color,
     inactiveColor: Color,
     textStyle: TextStyle,
     modifier: Modifier = Modifier,
-    heartIcon: @Composable (Color) -> Unit,
-    onSelect: (Char?) -> Unit,
+    topIcon: @Composable (Color, Dp) -> Unit,
+    onSelect: (entry: Char?, animate: Boolean) -> Unit,
+    bubbleContainerColor: Color,
+    bubbleContentColor: Color,
+    bubbleShape: Shape = CircleShape,
+    bubbleElevation: Dp = 4.dp,
 ) {
     val entries = remember(letters) { listOf<Char?>(null) + letters }
-    val itemHeight = 18.dp
     val currentOnSelect by rememberUpdatedState(onSelect)
-    Column(
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val itemHeightPx = with(density) { IndexBarItemHeight.toPx() }
+    val bubbleTextStyle = remember(textStyle) {
+        textStyle.copy(fontSize = 28.sp, fontWeight = FontWeight.Bold)
+    }
+    // 只在索引条作用域内读取列表高亮状态，避免滚动时整页重组。
+    val activeEntry = active()
+    // 按下 / 拖动的项下标（0=顶部特殊项）；-1 表示未按下。只在下标变化时写 state。
+    var pressedIndex by remember { mutableIntStateOf(-1) }
+    // 气泡最后显示的项，松手后保留到淡出结束再清空（避免淡出瞬间内容变空）。
+    var bubbleIndex by remember { mutableIntStateOf(-1) }
+
+    Box(
         modifier = modifier
+            .width(IndexBarWidth)
             .pointerInput(entries) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    fun pick(y: Float) {
-                        if (entries.isEmpty() || itemHeight.toPx() <= 0f) return
-                        val index = (y / itemHeight.toPx()).toInt().coerceIn(0, entries.lastIndex)
-                        currentOnSelect(entries[index])
+                    down.consume()
+                    val count = entries.size
+                    var lastIndex = -1
+                    // 位置映射用布局后的实际高度 / 条目数，不依赖 dp→px 换算；仅字母变化时才回调。
+                    fun pick(y: Float, animate: Boolean) {
+                        val h = size.height.toFloat() / count
+                        if (h <= 0f) return
+                        val index = (y / h).toInt().coerceIn(0, count - 1)
+                        if (index != lastIndex) {
+                            lastIndex = index
+                            currentOnSelect(entries[index], animate)
+                        }
+                        if (pressedIndex != index) {
+                            pressedIndex = index
+                            bubbleIndex = index
+                        }
                     }
-                    pick(down.position.y)
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) break
-                        pick(change.position.y)
-                        change.consume()
+                    try {
+                        pick(down.position.y, animate = true)
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            pick(change.position.y, animate = false)
+                            change.consume()
+                        }
+                    } finally {
+                        pressedIndex = -1
+                        scope.launch {
+                            delay(220)
+                            if (pressedIndex < 0) bubbleIndex = -1
+                        }
                     }
                 }
             },
-        horizontalAlignment = Alignment.CenterHorizontally,
+        contentAlignment = Alignment.Center,
     ) {
-        entries.forEach { entry ->
-            val isActive = entry == active
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            entries.forEachIndexed { index, entry ->
+                val pressing = pressedIndex >= 0
+                val isActive = if (pressing) index == pressedIndex else entry == activeEntry
+                val dimmed = pressing && !isActive
+                Box(
+                    modifier = Modifier
+                        .width(IndexBarWidth)
+                        .height(IndexBarItemHeight)
+                        .alpha(if (dimmed) 0.3f else 1f),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val tint = if (isActive) activeColor else inactiveColor
+                    if (entry == null) {
+                        topIcon(tint, 15.dp)
+                    } else {
+                        Text(
+                            text = entry.toString(),
+                            style = textStyle,
+                            color = tint,
+                        )
+                    }
+                }
+            }
+        }
+        // 大号字母提示气泡：贴在索引条左侧并跟随当前项纵向位置，松手后淡出。
+        AnimatedVisibility(
+            visible = pressedIndex >= 0,
+            enter = fadeIn(tween(90)) + scaleIn(initialScale = 0.72f, animationSpec = tween(120)),
+            exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.86f, animationSpec = tween(160)),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .offset {
+                    val index = bubbleIndex.coerceAtLeast(0)
+                    val centerY = (index + 0.5f) * itemHeightPx
+                    val totalHeight = entries.size * itemHeightPx
+                    IntOffset(
+                        x = -46.dp.roundToPx(),
+                        y = (centerY - totalHeight / 2f).roundToInt(),
+                    )
+                },
+        ) {
             Box(
                 modifier = Modifier
-                    .width(22.dp)
-                    .height(itemHeight),
+                    .requiredSize(IndexBarBubbleSize)
+                    .shadow(bubbleElevation, bubbleShape)
+                    .background(bubbleContainerColor, bubbleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                if (entry == null) {
-                    heartIcon(if (isActive) activeColor else inactiveColor)
+                val bubbleEntry = entries.getOrNull(bubbleIndex)
+                if (bubbleEntry == null) {
+                    topIcon(bubbleContentColor, 28.dp)
                 } else {
                     Text(
-                        text = entry.toString(),
-                        style = textStyle,
-                        color = if (isActive) activeColor else inactiveColor,
+                        text = bubbleEntry.toString(),
+                        style = bubbleTextStyle,
+                        color = bubbleContentColor,
                     )
                 }
             }
