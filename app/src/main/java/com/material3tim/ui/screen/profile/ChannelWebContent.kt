@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -208,6 +209,9 @@ internal fun ChannelWebContent(
     var progress by remember { mutableFloatStateOf(0f) }
     var webViewReady by remember { mutableStateOf(false) }
     var authFailed by remember { mutableStateOf(false) }
+    // 首帧加载遮罩：H5 深色背景在正文渲染前是整片黑，转场期间 WebView 不重绘时更明显；
+    // 用页面底色占位直到 onPageFinished（或进度 100%），避免刚打开显示黑屏。
+    var pageLoaded by remember { mutableStateOf(false) }
     var retryToken by remember { mutableIntStateOf(0) }
     LaunchedEffect(webViewReady, retryToken) {
         if (!webViewReady) return@LaunchedEffect
@@ -274,19 +278,24 @@ internal fun ChannelWebContent(
                     }
                     CookieManager.getInstance().setAcceptCookie(true)
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                    // WebView 背景透明 + 外层 surface 底色，加载间隙不露黑。
+                    setBackgroundColor(android.graphics.Color.TRANSPARENT)
                     webChromeClient = object : WebChromeClient() {
                         override fun onProgressChanged(view: WebView?, newProgress: Int) {
                             progress = (newProgress / 100f).coerceIn(0f, 1f)
+                            if (newProgress >= 100) pageLoaded = true
                             controller.syncHistory(this@apply)
                         }
                     }
                     webViewClient = object : WebViewClient() {
                         override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                             controller.webView = this@apply
+                            pageLoaded = false
                             controller.syncHistory(this@apply)
                         }
 
                         override fun onPageFinished(view: WebView?, url: String?) {
+                            pageLoaded = true
                             controller.syncHistory(this@apply)
                         }
 
@@ -316,6 +325,16 @@ internal fun ChannelWebContent(
                     progress = { progress },
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+        }
+        if (!pageLoaded && !authFailed) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.surface),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator()
             }
         }
         if (authFailed) {
