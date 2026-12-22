@@ -8,7 +8,9 @@ import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.provider.BaseColumns
 import android.provider.MediaStore
+import android.util.Log
 import android.util.LruCache
 import android.util.Size
 import android.widget.Toast
@@ -38,6 +40,9 @@ import java.util.Locale
 
 /** 自带相册页「全部图片」伪文件夹的 key。 */
 internal const val GALLERY_ALL_KEY = "__gallery_all__"
+
+/** 相册页诊断日志（logcat 过滤 `Material3Tim` + `album:`）。 */
+private const val AlbumLogTag = "Material3Tim"
 
 /** 一个相册文件夹（MediaStore bucket；跨分区按 volume+bucketId 区分）。 */
 internal data class GalleryAlbum(
@@ -107,27 +112,55 @@ private object GalleryAlbumCache {
 
 /**
  * 读取 MediaStore.Images + MediaStore.Video 的全部分区（主存储 / SD 卡等）与全部 bucket（相册文件夹），
- * 返回按最近修改时间排序的相册文件夹列表。无权限/单个分区失败时静默返回能读到的部分，不崩溃。
+ * 返回按最近修改时间排序的相册文件夹列表。
+ *
+ * 注意：projection 必须用 MediaStore 的真实列名（`_display_name` / `datetaken`，即
+ * MediaStore.MediaColumns.DISPLAY_NAME / DATE_TAKEN）。曾写成 `display_name` / `date_taken`，
+ * ContentResolver.query 直接抛 IllegalArgumentException「Invalid column ...」，
+ * 又被 runCatching 静默吞掉：所有分区都像查到 0 行 → 相册页空态「没有找到图片」。
+ * 单个分区/类型失败（如只授了图片未授视频）仍跳过，不影响其它分区；但全部查询都失败时向上抛异常，
+ * 让上层显示「读取相册失败」而不是伪装成空相册。
  */
 internal fun loadGalleryAlbums(context: Context): List<GalleryAlbum> {
+    val startedAt = System.currentTimeMillis()
     val volumes: List<String> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         runCatching { MediaStore.getExternalVolumeNames(context).toList() }
-            .getOrElse { listOf(MediaStore.VOLUME_EXTERNAL_PRIMARY) }
+            .onFailure {
+                Log.w(AlbumLogTag, "album: getExternalVolumeNames failed: ${it.javaClass.simpleName}: ${it.message}")
+            }
+            .getOrElse { emptyList() }
+            .ifEmpty { listOf(MediaStore.VOLUME_EXTERNAL_PRIMARY) }
     } else {
-        listOf("external")
+        listOf(MediaStore.VOLUME_EXTERNAL)
     }
+    Log.i(
+        AlbumLogTag,
+        "album: load start volumes=$volumes sdk=${Build.VERSION.SDK_INT} ctx=${context.javaClass.simpleName}",
+    )
     val items = ArrayList<GalleryMediaItem>()
+    val errors = ArrayList<Throwable>()
+    var succeededQueries = 0
     volumes.forEach { volume ->
-        queryGalleryMedia(context, volume, images = true, out = items)
-        queryGalleryMedia(context, volume, images = false, out = items)
+        if (queryGalleryMedia(context, volume, images = true, out = items, errors = errors)) succeededQueries++
+        if (queryGalleryMedia(context, volume, images = false, out = items, errors = errors)) succeededQueries++
     }
-    if (items.isEmpty()) return emptyList()
+    if (items.isEmpty()) {
+        if (succeededQueries == 0 && errors.isNotEmpty()) {
+            Log.w(AlbumLogTag, "album: load failed, all ${errors.size} queries errored")
+            throw errors.first()
+        }
+        Log.i(
+            AlbumLogTag,
+            "album: loaded albums=0 items=0 in ${System.currentTimeMillis() - startedAt}ms (errors=${errors.size})",
+        )
+        return emptyList()
+    }
     val grouped = LinkedHashMap<String, MutableList<GalleryMediaItem>>()
     for (item in items) {
         grouped.getOrPut(item.bucketKey) { ArrayList() }.add(item)
     }
     val unknownName = context.getString(R.string.chat_gallery_other_folder)
-    return grouped.map { (key, list) ->
+    val albums = grouped.map { (key, list) ->
         val sorted = list.sortedByDescending { it.dateTaken }
         GalleryAlbum(
             key = key,
@@ -138,14 +171,26 @@ internal fun loadGalleryAlbums(context: Context): List<GalleryAlbum> {
         compareByDescending<GalleryAlbum> { it.items.firstOrNull()?.dateTaken ?: 0L }
             .thenByDescending { it.items.size },
     )
+    Log.i(
+        AlbumLogTag,
+        "album: loaded albums=${albums.size} items=${items.size} in ${System.currentTimeMillis() - startedAt}ms" +
+            " (errors=${errors.size})",
+    )
+    return albums
 }
 
+/**
+ * 查询单个 volume 的图片或视频并追加到 [out]。
+ * 返回本次查询是否合法执行（拿到 cursor 即算成功，0 行也算）；异常写入 [errors] 并打日志。
+ */
 private fun queryGalleryMedia(
     context: Context,
     volume: String,
     images: Boolean,
     out: MutableList<GalleryMediaItem>,
-) {
+    errors: MutableList<Throwable>,
+): Boolean {
+    val type = if (images) "images" else "videos"
     val collection = if (images) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Images.Media.getContentUri(volume)
@@ -160,51 +205,69 @@ private fun queryGalleryMedia(
         }
     }
     val projection = arrayOf(
-        "_id",
-        "display_name",
-        "bucket_id",
-        "bucket_display_name",
-        "date_taken",
-        "date_added",
-        "mime_type",
-    ) + if (images) emptyArray() else arrayOf("duration")
-    // 分区/权限异常（如只授了图片未授视频）静默跳过，不影响其它分区与图片列表。
-    runCatching {
-        context.contentResolver.query(
+        BaseColumns._ID,
+        MediaStore.MediaColumns.DISPLAY_NAME,
+        MediaStore.MediaColumns.BUCKET_ID,
+        MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
+        MediaStore.MediaColumns.DATE_TAKEN,
+        MediaStore.MediaColumns.DATE_ADDED,
+        MediaStore.MediaColumns.MIME_TYPE,
+    ) + if (images) emptyArray() else arrayOf(MediaStore.MediaColumns.DURATION)
+    val addedBefore = out.size
+    return try {
+        val cursor = context.contentResolver.query(
             collection,
             projection,
             null,
             null,
-            "date_added DESC",
-        )?.use { cursor ->
-            val idIdx = cursor.getColumnIndex("_id")
-            val nameIdx = cursor.getColumnIndex("display_name")
-            val bucketIdIdx = cursor.getColumnIndex("bucket_id")
-            val bucketNameIdx = cursor.getColumnIndex("bucket_display_name")
-            val dateTakenIdx = cursor.getColumnIndex("date_taken")
-            val dateAddedIdx = cursor.getColumnIndex("date_added")
-            val durationIdx = cursor.getColumnIndex("duration")
-            if (idIdx < 0) return@use
-            while (cursor.moveToNext()) {
-                val id = cursor.getLong(idIdx)
-                val bucketId = if (bucketIdIdx >= 0) cursor.getString(bucketIdIdx).orEmpty() else ""
-                val bucketName = if (bucketNameIdx >= 0) cursor.getString(bucketNameIdx).orEmpty() else ""
-                val dateTaken = if (dateTakenIdx >= 0) cursor.getLong(dateTakenIdx) else 0L
-                val dateAdded = if (dateAddedIdx >= 0) cursor.getLong(dateAddedIdx) else 0L
-                // DATE_TAKEN 常见为毫秒，DATE_ADDED 为秒；统一取较大的有效时间做排序键。
-                val sortTime = maxOf(dateTaken, dateAdded * 1000L)
-                out += GalleryMediaItem(
-                    id = id,
-                    uri = ContentUris.withAppendedId(collection, id),
-                    bucketKey = "${volume}_$bucketId",
-                    bucketName = bucketName,
-                    displayName = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else "",
-                    isVideo = !images,
-                    dateTaken = sortTime,
-                    durationMs = if (!images && durationIdx >= 0) cursor.getLong(durationIdx) else 0L,
+            "${MediaStore.MediaColumns.DATE_ADDED} DESC",
+        )
+        if (cursor == null) {
+            Log.w(AlbumLogTag, "album: query volume=$volume type=$type cursor=null")
+        } else {
+            cursor.use { c ->
+                val rowCount = c.count
+                val idIdx = c.getColumnIndex(BaseColumns._ID)
+                val nameIdx = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                val bucketIdIdx = c.getColumnIndex(MediaStore.MediaColumns.BUCKET_ID)
+                val bucketNameIdx = c.getColumnIndex(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
+                val dateTakenIdx = c.getColumnIndex(MediaStore.MediaColumns.DATE_TAKEN)
+                val dateAddedIdx = c.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
+                val durationIdx = c.getColumnIndex(MediaStore.MediaColumns.DURATION)
+                if (idIdx >= 0) {
+                    while (c.moveToNext()) {
+                        val id = c.getLong(idIdx)
+                        val bucketId = if (bucketIdIdx >= 0) c.getString(bucketIdIdx).orEmpty() else ""
+                        val bucketName = if (bucketNameIdx >= 0) c.getString(bucketNameIdx).orEmpty() else ""
+                        val dateTaken = if (dateTakenIdx >= 0) c.getLong(dateTakenIdx) else 0L
+                        val dateAdded = if (dateAddedIdx >= 0) c.getLong(dateAddedIdx) else 0L
+                        // DATE_TAKEN 常见为毫秒，DATE_ADDED 为秒；统一取较大的有效时间做排序键。
+                        val sortTime = maxOf(dateTaken, dateAdded * 1000L)
+                        out += GalleryMediaItem(
+                            id = id,
+                            uri = ContentUris.withAppendedId(collection, id),
+                            bucketKey = "${volume}_$bucketId",
+                            bucketName = bucketName,
+                            displayName = if (nameIdx >= 0) c.getString(nameIdx).orEmpty() else "",
+                            isVideo = !images,
+                            dateTaken = sortTime,
+                            durationMs = if (!images && durationIdx >= 0) c.getLong(durationIdx) else 0L,
+                        )
+                    }
+                } else {
+                    Log.w(AlbumLogTag, "album: query volume=$volume type=$type missing _id column")
+                }
+                Log.i(
+                    AlbumLogTag,
+                    "album: query volume=$volume type=$type rows=$rowCount added=${out.size - addedBefore}",
                 )
             }
         }
+        true
+    } catch (t: Throwable) {
+        errors += t
+        Log.w(AlbumLogTag, "album: query failed volume=$volume type=$type: ${t.javaClass.simpleName}: ${t.message}", t)
+        false
     }
 }
 
@@ -292,7 +355,10 @@ internal fun ChatGalleryPickerScreen(
 ) {
     val context = LocalContext.current
     val isHost = AppDataSources.hasLiveDataSource
-    var permissionGranted by remember { mutableStateOf(hasGalleryReadPermission(context)) }
+    // 宿主进程里 LocalContext 是包着宿主 Activity 的 ModuleContext（ContextWrapper），
+    // checkSelfPermission 委托宿主 UID 判定（TIM 已授予 READ_MEDIA_IMAGES/VIDEO）；
+    // 宿主模式直接信任宿主并尝试查询，查询若抛 SecurityException 再回退权限提示页兜底。
+    var permissionGranted by remember { mutableStateOf(isHost || hasGalleryReadPermission(context)) }
     var albums by remember {
         mutableStateOf(if (permissionGranted) GalleryAlbumCache.albums else emptyList())
     }
@@ -307,6 +373,7 @@ internal fun ChatGalleryPickerScreen(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
         permissionGranted = hasGalleryReadPermission(context)
+        Log.i(AlbumLogTag, "album: permission result granted=$permissionGranted")
         reloadToken++
     }
     val externalLauncher = rememberLauncherForActivityResult(
@@ -319,6 +386,11 @@ internal fun ChatGalleryPickerScreen(
         }
     }
     LaunchedEffect(permissionGranted, reloadToken) {
+        Log.i(
+            AlbumLogTag,
+            "album: screen load host=$isHost permission=$permissionGranted reloadToken=$reloadToken" +
+                " ctx=${context.javaClass.simpleName}",
+        )
         if (!permissionGranted) {
             loading = false
             loadFailed = false
@@ -328,6 +400,7 @@ internal fun ChatGalleryPickerScreen(
         // 刚打开且缓存仍新鲜：直接复用上次元数据，不再等待 MediaStore 全量查询。
         if (reloadToken == 0 && albums.isNotEmpty() && GalleryAlbumCache.isFresh()) {
             loading = false
+            Log.i(AlbumLogTag, "album: cache hit albums=${albums.size}")
             return@LaunchedEffect
         }
         loadFailed = false
@@ -339,9 +412,22 @@ internal fun ChatGalleryPickerScreen(
         loaded.onSuccess {
             albums = it
             GalleryAlbumCache.put(it)
+            Log.i(AlbumLogTag, "album: screen loaded albums=${it.size}")
         }
-        loaded.onFailure {
-            loadFailed = true
+        loaded.onFailure { error ->
+            when (error) {
+                is SecurityException -> {
+                    // 权限检查通过但 MediaStore 实际拒绝（宿主/独立 App 权限被回收）：
+                    // 回到权限兜底页，系统照片选择器 / 其他应用仍可用。
+                    Log.w(AlbumLogTag, "album: screen security denied host=$isHost", error)
+                    permissionGranted = false
+                    loadFailed = false
+                }
+                else -> {
+                    Log.w(AlbumLogTag, "album: screen load failed host=$isHost", error)
+                    loadFailed = true
+                }
+            }
             if (albums.isEmpty()) albums = emptyList()
         }
         loading = false
