@@ -123,6 +123,8 @@
     <string name="chat_file_downloading">正在下载文件…</string>
     <string name="chat_file_download_failed">文件下载失败</string>
     <string name="chat_file_open_failed">无法打开文件</string>
+    <string name="chat_file_online_preview">在线预览</string>
+    <string name="chat_file_online_preview_failed">无法在线预览，转为下载</string>
     <string name="forward_group_assistant_title">选择群聊</string>
     <string name="chat_dataline_subtitle">跨设备文件传输</string>
     <string name="chat_dataline_description">说明</string>

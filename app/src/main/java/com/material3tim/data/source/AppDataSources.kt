@@ -373,6 +373,12 @@ interface MessageSource {
     /** 触发文件下载（非阻塞，仅发内核 richmedia 请求）；返回是否已发出。 */
     fun startFileDownload(chatId: String, msgId: Long, elementId: Long): Boolean = false
 
+    /**
+     * 文件消息在线预览（TIM 群文档预览链路）：仅群聊、仅 TIM 白名单类型可用；
+     * 成功拉起预览返回 true，其余返回 false（UI 回退原下载/打开）。阻塞，需在 IO 线程调用。
+     */
+    fun openFileOnlinePreview(chatId: String, message: ChatMessage): Boolean = false
+
     /** 查询文件下载进度：0..100，-1=未知（未下载/无进度）。已下载完成返回 100。 */
     fun fileDownloadProgress(chatId: String, msgId: Long, elementId: Long): Int = -1
 

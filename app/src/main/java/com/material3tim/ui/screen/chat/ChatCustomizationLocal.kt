@@ -21,6 +21,9 @@ internal val LocalChatCustomization = staticCompositionLocalOf { ChatCustomizati
 /** 点击「消息已撤回」灰条：传入灰条消息本身，页面据此区分自己撤回（恢复重编辑）与他人撤回（定位原消息）。 */
 internal val LocalRecalledTipClick = compositionLocalOf<((ChatMessage) -> Unit)?> { null }
 
+/** 点击文件气泡右侧「在线预览」：由聊天页注入；宿主不可用/预览失败时页面回退原下载/打开逻辑。 */
+internal val LocalFileOnlinePreview = compositionLocalOf<((ChatMessage) -> Unit)?> { null }
+
 /** 自定义气泡底色对应的正文颜色：亮底深字、暗底白字，保证可读性。 */
 internal fun bubbleContentColorFor(container: Color): Color =
     if (container.luminance() > 0.45f) Color(0xFF1C1B1F) else Color.White
