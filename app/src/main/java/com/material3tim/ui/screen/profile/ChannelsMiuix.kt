@@ -47,7 +47,7 @@ internal fun ChannelsMiuix(
     val liveProfile by LiveProfile.flow.collectAsStateWithLifecycle()
     val accountName = liveProfile?.name.orEmpty().trim()
     val onBackAction: () -> Unit = {
-        if (controller.canGoBack) controller.goBack() else onBack?.invoke()
+        if (!controller.goBack()) onBack?.invoke()
     }
     val scrollBehavior = MiuixScrollBehavior()
     val backdrop = rememberPageBackdrop(LocalEnableBlur.current)
@@ -92,6 +92,7 @@ internal fun ChannelsMiuix(
                     .padding(innerPadding)
                     .padding(bottom = bottomPadding),
                 controller = controller,
+                onBack = onBack,
             )
         }
     }

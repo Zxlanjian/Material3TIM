@@ -42,7 +42,7 @@ internal fun ChannelsMaterial(
     val liveProfile by LiveProfile.flow.collectAsStateWithLifecycle()
     val accountName = liveProfile?.name.orEmpty().trim()
     val onBackAction: () -> Unit = {
-        if (controller.canGoBack) controller.goBack() else onBack?.invoke()
+        if (!controller.goBack()) onBack?.invoke()
     }
     Scaffold(
         topBar = {
@@ -89,6 +89,7 @@ internal fun ChannelsMaterial(
                 .padding(innerPadding)
                 .padding(bottom = bottomPadding),
             controller = controller,
+            onBack = onBack,
         )
     }
 }

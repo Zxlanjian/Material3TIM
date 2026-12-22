@@ -48,17 +48,67 @@ import androidx.compose.ui.viewinterop.AndroidView
 /** 内置频道页地址（TIM 未内置 GPS 频道页，使用官方 H5 页面并在我们自己的页面内嵌 WebView）。 */
 internal const val CHANNELS_URL = "https://pd.qq.com/"
 
+/** WebView 历史占位页（about:blank 等）：不能作为返回目标，否则会停在空白页。 */
+private fun isBlankChannelUrl(url: String?): Boolean {
+    if (url.isNullOrBlank()) return true
+    return url.equals("about:blank", ignoreCase = true)
+}
+
 internal class ChannelWebController {
     internal var webView by mutableStateOf<WebView?>(null)
     var canGoBack by mutableStateOf(false)
         internal set
 
-    fun goBack() {
-        webView?.goBack()
+    /**
+     * 回退 H5 历史，跳过 about:blank 空白占位条目。
+     * 返回 false 表示没有有效上一页，调用方应直接退出频道页，不要停在空白页。
+     */
+    fun goBack(): Boolean {
+        val web = webView ?: return false
+        val list = runCatching { web.copyBackForwardList() }.getOrNull()
+        if (list != null) {
+            val current = list.currentIndex
+            var target = current - 1
+            while (target >= 0 && isBlankChannelUrl(list.getItemAtIndex(target)?.url)) {
+                target -= 1
+            }
+            if (target >= 0 && target < current) {
+                android.util.Log.i("Material3Tim", "channelWeb: goBack $current -> $target")
+                if (target == current - 1) {
+                    web.goBack()
+                } else {
+                    // 中间夹着 about:blank 占位条目时，一次跳到最近的真实页面。
+                    web.goBackOrForward(target - current)
+                }
+                return true
+            }
+            android.util.Log.i("Material3Tim", "channelWeb: goBack no valid history (current=$current), exit page")
+            canGoBack = false
+            return false
+        }
+        // 取不到历史列表时退回原生判定（实际不会走到，防御性兜底）。
+        if (runCatching { web.canGoBack() }.getOrDefault(false)) {
+            android.util.Log.i("Material3Tim", "channelWeb: goBack native fallback")
+            web.goBack()
+            return true
+        }
+        canGoBack = false
+        return false
+    }
+
+    private fun hasBackHistory(web: WebView): Boolean {
+        if (!runCatching { web.canGoBack() }.getOrDefault(false)) return false
+        val list = runCatching { web.copyBackForwardList() }.getOrNull() ?: return true
+        var target = list.currentIndex - 1
+        while (target >= 0) {
+            if (!isBlankChannelUrl(list.getItemAtIndex(target)?.url)) return true
+            target -= 1
+        }
+        return false
     }
 
     internal fun syncHistory(web: WebView) {
-        canGoBack = web.canGoBack()
+        canGoBack = runCatching { hasBackHistory(web) }.getOrDefault(false)
     }
 }
 
@@ -151,6 +201,7 @@ private suspend fun clearChannelWebAuthStateAwait() {
 internal fun ChannelWebContent(
     modifier: Modifier = Modifier,
     controller: ChannelWebController = remember { ChannelWebController() },
+    onBack: (() -> Unit)? = null,
 ) {
     val view = LocalView.current
     val appContext = LocalContext.current.applicationContext
@@ -198,7 +249,7 @@ internal fun ChannelWebContent(
         }
     }
     BackHandler(enabled = controller.canGoBack) {
-        controller.goBack()
+        if (!controller.goBack()) onBack?.invoke()
     }
     Box(modifier = modifier.fillMaxSize()) {
         AndroidView(
@@ -238,8 +289,14 @@ internal fun ChannelWebContent(
                         override fun onPageFinished(view: WebView?, url: String?) {
                             controller.syncHistory(this@apply)
                         }
+
+                        override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                            // H5 SPA 的 pushState/popstate 不触发 onPageStarted/onPageFinished，
+                            // 靠这里刷新 canGoBack，避免返回键状态滞后。
+                            controller.webView = this@apply
+                            controller.syncHistory(this@apply)
+                        }
                     }
-                    loadUrl("about:blank")
                     controller.webView = this
                 }
             },
