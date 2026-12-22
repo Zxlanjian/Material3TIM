@@ -778,6 +778,7 @@ internal fun ChatDetailMiuix(
             } else {
             handleMessageMenuAction(
                 context = context,
+                scope = fabScope,
                 action = action,
                 message = menuMessage,
                 onReply = onReplyRequest,
@@ -2989,9 +2990,10 @@ private fun ChatInputBarMiuix(
     onStartVoiceRecord: () -> Unit = {},
 ) {
     val context = LocalContext.current
-    val appContext = context.applicationContext ?: context
     val scope = rememberCoroutineScope()
     val pasteImageLabel = stringResource(R.string.chat_image_paste)
+    val pasteOkText = stringResource(R.string.chat_image_pasted)
+    val pasteFailText = stringResource(R.string.chat_image_paste_failed)
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     // 输入框聚焦态：down 重请求键盘的门槛（仅「已聚焦但键盘被系统收起」才请求）。
@@ -3101,8 +3103,14 @@ private fun ChatInputBarMiuix(
                 onValueChange = { newValue ->
                     // 兜底：部分输入法把剪贴板图片以 content URI 文本粘贴进输入框；
                     // 不把 URI 写进文本，改为加入待发送图片预览。
-                    if (looksLikeClipboardImageUriPaste(appContext, composer.text, newValue.text)) {
-                        scope.launch { stageClipboardImageToComposer(appContext, composer) }
+                    if (looksLikeClipboardImageUriPaste(context, composer.text, newValue.text)) {
+                        scope.launch {
+                            runCatching {
+                                stageClipboardImageToComposer(context, composer, pasteOkText, pasteFailText)
+                            }.onFailure { t ->
+                                Log.w("Material3Tim", "clip: pasteImage uri failed ${t.javaClass.simpleName} ${t.message}")
+                            }
+                        }
                     } else {
                         // 输入 @ 唤起成员面板前先收起键盘（同 Material 版本）。
                         val willOpenAt = isGroup &&
@@ -3159,11 +3167,23 @@ private fun ChatInputBarMiuix(
                     )
                     // 文本选择菜单追加「粘贴图片」：剪贴板含图片时点击即把图片加入待发送预览。
                     .appendTextContextMenuComponents {
-                        if (hasClipboardImage(appContext)) {
-                            item(key = "clipboard_image", label = pasteImageLabel) {
-                                close()
-                                scope.launch { stageClipboardImageToComposer(appContext, composer) }
+                        // 整个菜单构建包 runCatching：宿主模式下任何资源/平台异常都不能拖垮输入框。
+                        runCatching {
+                            if (hasClipboardImage(context)) {
+                                item(key = "clipboard_image", label = pasteImageLabel) {
+                                    runCatching { close() }
+                                    scope.launch {
+                                        runCatching {
+                                            stageClipboardImageToComposer(context, composer, pasteOkText, pasteFailText)
+                                        }.onFailure { t ->
+                                            Log.w("Material3Tim", "clip: pasteImage menu failed ${t.javaClass.simpleName} ${t.message}")
+                                            runCatching { Toast.makeText(context, pasteFailText, Toast.LENGTH_SHORT).show() }
+                                        }
+                                    }
+                                }
                             }
+                        }.onFailure { t ->
+                            Log.w("Material3Tim", "clip: menu build failed ${t.javaClass.simpleName} ${t.message}")
                         }
                     }
                     .onFocusChanged { focusState ->
@@ -3704,6 +3724,7 @@ private fun ReplyComposerBarMiuix(target: ChatMessage, onClear: () -> Unit) {
 /** 长按菜单动作处理：复制/引用/删除/转发/+1 由页面实现，未识别动作保留兜底提示。 */
 private fun handleMessageMenuAction(
     context: android.content.Context,
+    scope: kotlinx.coroutines.CoroutineScope,
     action: MessageMenuAction,
     message: ChatMessage,
     onReply: (ChatMessage) -> Unit,
@@ -3715,7 +3736,7 @@ private fun handleMessageMenuAction(
 ) {
     when (action) {
         MessageMenuAction.COPY -> copyMessageText(context, message)
-        MessageMenuAction.COPY_IMAGE -> copyMessageImageToClipboard(context, message)
+        MessageMenuAction.COPY_IMAGE -> scope.launch { copyMessageImageToClipboard(context, message) }
         MessageMenuAction.REPLY -> onReply(message)
         MessageMenuAction.RECALL -> onRecall(message)
         MessageMenuAction.DELETE -> onDelete(message)

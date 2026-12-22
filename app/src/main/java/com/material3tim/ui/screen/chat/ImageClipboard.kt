@@ -12,12 +12,14 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import com.material3tim.BuildConfig
 import com.material3tim.R
 import com.material3tim.data.model.ChatMessage
 import com.material3tim.data.model.ChatMessageType
 import com.material3tim.data.model.ChatPartKind
 import com.material3tim.data.model.PendingImage
+import com.material3tim.xposed.MainModule
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -26,49 +28,133 @@ private const val ClipLogTag = "Material3Tim"
 
 /**
  * 为编辑/分享/其他应用打开/剪贴板准备可授权给外部应用的 content URI：
- * 1) Q+ 优先插入 MediaStore（Pictures/Material3Tim，IS_PENDING 写完再清），不依赖模块 FileProvider 是否在宿主 manifest 中注册；
- * 2) 失败再兜底模块自带 FileProvider（cacheDir/shared/；独立 App 形态可用，宿主 TIM 进程里失败会被吞掉）。
+ * 1) Q+ 优先插入 MediaStore（Pictures/Material3Tim，IS_PENDING 写完再清，MIME 用实际图片类型）；
+ * 2) 失败再兜底 FileProvider：宿主模式用 TIM 自己的 FileProvider（authority 由 TIM manifest 注册），
+ *    独立 App 形态用模块自带 FileProvider（cacheDir/shared/）。
+ * 每步都打 `clip:` 日志，失败返回 null 不抛异常。
  */
 internal fun createShareableImageUri(context: Context, file: File): Uri? {
-    if (!file.isFile || file.length() <= 0L) return null
+    if (!file.isFile || file.length() <= 0L) {
+        Log.i(ClipLogTag, "clip: copyFile mediaInsert skip invalid file=${file.absolutePath}")
+        return null
+    }
     val extension = file.extension.ifBlank { "png" }
+    val mime = guessImageMime(file)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         val inserted = runCatching {
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, "M3Tim_share_${System.currentTimeMillis()}.$extension")
-                put(MediaStore.Images.Media.MIME_TYPE, "image/*")
+                // 必须写实际 MIME：写通配 "image/*" 时 MediaStore 可能直接拒绝 insert。
+                put(MediaStore.Images.Media.MIME_TYPE, mime)
                 put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Material3Tim")
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
             val resolver = context.contentResolver
             val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                ?: return@runCatching null
+            Log.i(ClipLogTag, "clip: copyFile mediaInsert uri=$uri mime=$mime")
+            if (uri == null) return@runCatching null
             val copied = runCatching {
-                resolver.openOutputStream(uri)?.use { out ->
-                    file.inputStream().use { it.copyTo(out) }
+                val out = resolver.openOutputStream(uri)
+                Log.i(ClipLogTag, "clip: copyFile openOutputStream uri=$uri out=${out != null}")
+                out?.use { stream ->
+                    file.inputStream().use { it.copyTo(stream) }
                 } != null
-            }.getOrDefault(false)
+            }.getOrElse { t ->
+                Log.w(ClipLogTag, "clip: copyFile openOutputStream failed ${t.javaClass.simpleName} ${t.message}")
+                false
+            }
             if (!copied) {
                 runCatching { resolver.delete(uri, null, null) }
                 return@runCatching null
             }
             values.clear()
             values.put(MediaStore.Images.Media.IS_PENDING, 0)
-            runCatching { resolver.update(uri, values, null, null) }
+            val updated = runCatching { resolver.update(uri, values, null, null) }
+            Log.i(
+                ClipLogTag,
+                "clip: copyFile mediaUpdate uri=$uri ok=${updated.isSuccess} result=${updated.getOrNull()} err=${updated.exceptionOrNull()?.let { "${it.javaClass.simpleName}:${it.message}" }}",
+            )
             uri
-        }.getOrNull()
+        }.getOrElse { t ->
+            Log.w(ClipLogTag, "clip: copyFile mediaInsert failed ${t.javaClass.simpleName} ${t.message}")
+            null
+        }
         if (inserted != null) return inserted
+    }
+    return createFileProviderImageUri(context, file, extension)
+}
+
+/**
+ * FileProvider 兜底：宿主模式（context 是 ModuleContext，packageName=com.tencent.tim）优先用 TIM 自己的
+ * FileProvider；独立 App 形态用模块自带 FileProvider（先复制到 cacheDir/shared）。
+ */
+private fun createFileProviderImageUri(context: Context, file: File, extension: String): Uri? {
+    val hostMode = runCatching { context.packageName != BuildConfig.APPLICATION_ID }.getOrDefault(false)
+    if (hostMode) {
+        val hostUri = runCatching { hostFileProviderUri(context, file) }.getOrNull()
+        if (hostUri != null) return hostUri
     }
     return runCatching {
         val dir = File(context.cacheDir, "shared").apply { mkdirs() }
         val dest = File(dir, "share_${System.currentTimeMillis()}.$extension")
         file.copyTo(dest, overwrite = true)
-        androidx.core.content.FileProvider.getUriForFile(
+        FileProvider.getUriForFile(
             context,
             "${BuildConfig.APPLICATION_ID}.fileprovider",
             dest,
         )
-    }.getOrNull()
+    }.getOrElse { t ->
+        Log.w(ClipLogTag, "clip: copyFile moduleFileProvider failed ${t.javaClass.simpleName} ${t.message}")
+        null
+    }?.also { uri ->
+        Log.i(ClipLogTag, "clip: copyFile moduleFileProvider uri=$uri")
+    }
+}
+
+/**
+ * 宿主模式用 TIM 的 FileProvider 给任意本地图片生成 content URI（TIM manifest authorities：
+ * com.tencent.tim.fileprovider / com.tencent.tim.external.fileprovider，paths 含 root-path "."）。
+ * 先试 TIM 自己的 FileProvider7Helper，再反射宿主 ClassLoader 里的 androidx FileProvider。
+ */
+private fun hostFileProviderUri(context: Context, file: File): Uri? {
+    val cl = MainModule.hostClassLoader ?: context.classLoader
+    val hostContext = context.applicationContext ?: context
+    val helperUri = runCatching {
+        val helperClass = Class.forName(
+            "com.tencent.mobileqq.utils.kapalaiadapter.FileProvider7Helper",
+            false,
+            cl,
+        )
+        val method = helperClass.methods.firstOrNull {
+            it.name == "getUriForFile" && it.parameterCount == 2 &&
+                it.parameterTypes[0] == Context::class.java &&
+                it.parameterTypes[1] == File::class.java
+        } ?: return@runCatching null
+        method.invoke(null, hostContext, file) as? Uri
+    }.getOrElse { t ->
+        Log.w(ClipLogTag, "clip: copyFile hostFileProvider helper failed ${t.javaClass.simpleName} ${t.message}")
+        null
+    }
+    if (helperUri != null) {
+        Log.i(ClipLogTag, "clip: copyFile hostFileProvider helper uri=$helperUri")
+        return helperUri
+    }
+    val fpClass = runCatching { Class.forName("androidx.core.content.FileProvider", false, cl) }.getOrNull()
+        ?: return null
+    val getUriForFile = runCatching {
+        fpClass.getMethod("getUriForFile", Context::class.java, String::class.java, File::class.java)
+    }.getOrNull() ?: return null
+    for (authority in listOf("com.tencent.tim.fileprovider", "com.tencent.tim.external.fileprovider")) {
+        val uri = runCatching {
+            getUriForFile.invoke(null, hostContext, authority, file) as? Uri
+        }.getOrNull()
+        if (uri != null) {
+            Log.i(ClipLogTag, "clip: copyFile hostFileProvider authority=$authority uri=$uri")
+            return uri
+        }
+    }
+    Log.w(ClipLogTag, "clip: copyFile hostFileProvider failed name=${file.name}")
+    return null
 }
 
 /**
@@ -98,7 +184,7 @@ internal fun clipboardImageUri(context: Context): Uri? = runCatching {
     null
 }.getOrNull()
 
-/** 按扩展名推断图片 MIME（MediaStore 里 createShareableImageUri 写的是 image 通配类型，不能直接当实际类型）。 */
+/** 按扩展名推断图片实际 MIME（MediaStore insert 与 ClipDescription 都需要具体类型）。 */
 private fun guessImageMime(file: File): String = when (file.extension.lowercase()) {
     "jpg", "jpeg" -> "image/jpeg"
     "gif" -> "image/gif"
@@ -113,7 +199,7 @@ private fun guessImageMime(file: File): String = when (file.extension.lowercase(
 /**
  * 把本地图片文件写入系统剪贴板：
  * 用 [createShareableImageUri] 生成可被其他 App 读取的 content URI，再构造带 image 类型声明的 ClipData；
- * 失败返回 false（调用方负责提示），不抛异常。
+ * setPrimaryClip 后读回校验并打日志，失败返回 false（调用方负责提示），不抛异常。
  */
 internal fun copyImageFileToClipboard(context: Context, file: File): Boolean {
     if (!file.isFile || file.length() <= 0L) {
@@ -131,14 +217,31 @@ internal fun copyImageFileToClipboard(context: Context, file: File): Boolean {
         ClipDescription("Material3Tim Image", arrayOf("image/*", mime)),
         ClipData.Item(uri),
     )
-    val ok = runCatching {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            ?: return@runCatching false
+    val clipboard = runCatching {
+        context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    }.getOrNull()
+    if (clipboard == null) {
+        Log.w(ClipLogTag, "clip: copyFile uri=$uri mime=$mime set=fail reason=no-clipboard-service")
+        return false
+    }
+    val setOk = runCatching {
         clipboard.setPrimaryClip(clip)
         true
-    }.getOrDefault(false)
-    Log.i(ClipLogTag, "clip: copyFile ok=$ok mime=$mime uri=$uri")
-    return ok
+    }.getOrElse { t ->
+        Log.w(ClipLogTag, "clip: copyFile uri=$uri mime=$mime set=fail err=${t.javaClass.simpleName} ${t.message}")
+        false
+    }
+    val readBack = runCatching { clipboard.primaryClip }.getOrNull()
+    val desc = readBack?.description?.let { d ->
+        (0 until d.mimeTypeCount).mapNotNull { i -> d.getMimeType(i) }
+    }.orEmpty()
+    val readUri = readBack?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+    val verified = setOk && readBack != null && readBack.itemCount > 0 && readUri != null
+    Log.i(
+        ClipLogTag,
+        "clip: copyFile uri=$uri mime=$mime set=$setOk readback=$verified desc=$desc readUri=$readUri",
+    )
+    return verified
 }
 
 /**
@@ -156,29 +259,57 @@ internal fun copyableMessageImagePath(message: ChatMessage): String? {
         }?.imagePath
     }
     if (message.type != ChatMessageType.IMAGE) return null
+    // 单图消息：优先 imagePath；为空时回退 mediaPath（部分内核路径只填 mediaPath）。
     return message.imagePath?.takeIf { it.isNotBlank() }
+        ?: message.mediaPath?.takeIf { it.isNotBlank() }
 }
 
-/** 长按菜单「复制图片」：把消息图片写入系统剪贴板并给出 Toast；失败不崩溃。 */
-internal fun copyMessageImageToClipboard(context: Context, message: ChatMessage): Boolean {
+/** 安全取模块资源字符串：宿主模式若误拿到 TIM Resources 会抛 NotFoundException，这里兜底不崩溃。 */
+private fun safeString(context: Context, resId: Int, fallback: String): String =
+    runCatching { context.getString(resId) }.getOrDefault(fallback)
+
+/** 安全 Toast：用传入的模块 context + 纯文本，不触发资源解析，失败只打日志。 */
+private fun safeToast(context: Context, text: String) {
+    runCatching { Toast.makeText(context, text, Toast.LENGTH_SHORT).show() }
+        .onFailure { Log.w(ClipLogTag, "clip: toast failed ${it.javaClass.simpleName} ${it.message}") }
+}
+
+/**
+ * 长按菜单「复制图片」：IO 线程把消息图片写入系统剪贴板，主线程 Toast 成功/失败；失败不崩溃。
+ * 注意用调用方传入的模块 context 取字符串（不能用 applicationContext 的 TIM Resources）。
+ */
+internal suspend fun copyMessageImageToClipboard(context: Context, message: ChatMessage): Boolean {
     val path = copyableMessageImagePath(message)
     if (path == null) {
-        Toast.makeText(context, R.string.chat_image_copy_failed, Toast.LENGTH_SHORT).show()
+        withContext(Dispatchers.Main) {
+            safeToast(context, safeString(context, R.string.chat_image_copy_failed, "复制图片失败"))
+        }
         Log.i(ClipLogTag, "clip: copyMessage skip msg=${message.id} reason=no-image")
         return false
     }
-    val ok = runCatching { copyImageFileToClipboard(context, File(path)) }.getOrDefault(false)
-    Toast.makeText(
-        context,
-        if (ok) R.string.chat_image_copied else R.string.chat_image_copy_failed,
-        Toast.LENGTH_SHORT,
-    ).show()
+    val ok = withContext(Dispatchers.IO) {
+        runCatching { copyImageFileToClipboard(context, File(path)) }.getOrElse { t ->
+            Log.w(ClipLogTag, "clip: copyMessage failed msg=${message.id} ${t.javaClass.simpleName} ${t.message}")
+            false
+        }
+    }
+    withContext(Dispatchers.Main) {
+        safeToast(
+            context,
+            safeString(
+                context,
+                if (ok) R.string.chat_image_copied else R.string.chat_image_copy_failed,
+                if (ok) "已复制图片" else "复制图片失败",
+            ),
+        )
+    }
     Log.i(ClipLogTag, "clip: copyMessage msg=${message.id} ok=$ok path=$path")
     return ok
 }
 
 /** 剪贴板当前是否含图片（输入框文本菜单与 URI 文本粘贴兜底判断）。 */
-internal fun hasClipboardImage(context: Context): Boolean = clipboardImageUri(context) != null
+internal fun hasClipboardImage(context: Context): Boolean =
+    runCatching { clipboardImageUri(context) != null }.getOrDefault(false)
 
 /**
  * 兜底判断：某些输入法/系统把剪贴板图片以 content URI 文本插入输入框。
@@ -248,31 +379,50 @@ private fun decodeImageDimensions(file: File): Pair<Int, Int> = runCatching {
 
 /**
  * 把系统剪贴板里的图片复制到本地缓存，并加入聊天输入框的待发送图片预览：
- * - IO 线程复制 + 读取宽高；主线程更新 [ChatComposerState]（addPendingImages + 收起面板）；
- * - 剪贴板无图片或复制失败时 Toast 提示并返回 false，不崩溃；独立 App 形态同样可用。
+ * - IO 线程复制 + 读取宽高（异常吞掉返回 null）；主线程更新 [ChatComposerState]（addPendingImages + 收起面板）；
+ * - 剪贴板无图片或复制失败时 Toast 提示并返回 false，不崩溃；独立 App 形态同样可用；
+ * - Toast 用调用方传入的模块 context 与预取文案（okText/failText），避免宿主模式下 applicationContext
+ *   指向 TIM Application 导致模块 R.string 解析抛 Resources.NotFoundException。
  */
 internal suspend fun stageClipboardImageToComposer(
     context: Context,
     composer: ChatComposerState,
+    okText: String = "",
+    failText: String = "",
 ): Boolean {
-    val appContext = context.applicationContext ?: context
     val pending = withContext(Dispatchers.IO) {
-        val uri = clipboardImageUri(appContext) ?: return@withContext null
-        val file = copyClipboardUriToCache(appContext, uri) ?: return@withContext null
-        val (width, height) = decodeImageDimensions(file)
-        PendingImage(path = file.absolutePath, width = width, height = height)
+        runCatching {
+            val uri = clipboardImageUri(context) ?: return@runCatching null
+            val file = copyClipboardUriToCache(context, uri) ?: return@runCatching null
+            val (width, height) = decodeImageDimensions(file)
+            PendingImage(path = file.absolutePath, width = width, height = height)
+        }.getOrElse { t ->
+            Log.w(ClipLogTag, "clip: pasteImage io failed ${t.javaClass.simpleName} ${t.message}")
+            null
+        }
     }
     return withContext(Dispatchers.Main) {
-        if (pending == null) {
-            Toast.makeText(appContext, R.string.chat_image_paste_failed, Toast.LENGTH_SHORT).show()
-            Log.i(ClipLogTag, "clip: pasteImage failed reason=no-clipboard-image-or-copy")
+        runCatching {
+            if (pending == null) {
+                safeToast(
+                    context,
+                    failText.ifBlank { safeString(context, R.string.chat_image_paste_failed, "粘贴图片失败") },
+                )
+                Log.i(ClipLogTag, "clip: pasteImage failed reason=no-clipboard-image-or-copy")
+                false
+            } else {
+                composer.addPendingImages(listOf(pending))
+                composer.closePanels()
+                safeToast(
+                    context,
+                    okText.ifBlank { safeString(context, R.string.chat_image_pasted, "已粘贴图片") },
+                )
+                Log.i(ClipLogTag, "clip: pasteImage ok path=${pending.path} size=${pending.width}x${pending.height}")
+                true
+            }
+        }.getOrElse { t ->
+            Log.w(ClipLogTag, "clip: pasteImage ui failed ${t.javaClass.simpleName} ${t.message}")
             false
-        } else {
-            composer.addPendingImages(listOf(pending))
-            composer.closePanels()
-            Toast.makeText(appContext, R.string.chat_image_pasted, Toast.LENGTH_SHORT).show()
-            Log.i(ClipLogTag, "clip: pasteImage ok path=${pending.path} size=${pending.width}x${pending.height}")
-            true
         }
     }
 }
